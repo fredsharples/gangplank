@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b3a40">
+<title>GG Ferry Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a commuter's terminal board — quick, factual, calm until something is wrong.
+   IDEA: the departure board and wayfinding signs at the Sausalito and Ferry Building terminals.
+   PICTURE: the board itself — big hanging departure times — then the live chart of the bay.
+   COLOUR and TYPE: an old nautical chart — aged paper, sepia ink, slate-blue header band with brass rules, signal red for
+   "now" and warnings; Libre Caslon (engraved chart lettering) for headings, Source Serif 4 with tabular figures for the board.
+   LAYOUT: sticky route header, status chips, board, map + vessel list, alerts, marine advisories; one column, widens to two above 900px. */
+/*LEAFLET_CSS*/
+:root{color-scheme:light dark;
+  --bg:light-dark(#f4ecd8,#17130e);--ink:light-dark(#2e2418,#eadfc8);--mute:light-dark(#7a6851,#a8957a);
+  --line:light-dark(#dccdab,#352b20);--band:#2b3a40;--band-ink:#efe4c8;--brass:#b8955a;--card:light-dark(#ebe0c4,#221c15);
+  --orange:light-dark(#a8382a,#e0765f);--orange-soft:light-dark(#f2d9c8,#3a2017);--ok:light-dark(#4d6b35,#9cc27a);--water:light-dark(#dcd2b6,#231d16);
+  --head:"Libre Caslon Text",Georgia,serif;--text:"Source Serif 4",Georgia,serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+/* chart look: OSM tiles toned to sepia; dark = inverted then toned */
+.tiles-sepia{filter:sepia(.6) saturate(.65) contrast(.92) brightness(1.03)}
+.tiles-sepia-dark{filter:invert(1) hue-rotate(180deg) sepia(.55) saturate(.55) brightness(.8) contrast(.95)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:200px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--text);overflow-x:clip;-webkit-text-size-adjust:100%}
+a{color:inherit}
+button,select{font:inherit;color:inherit}
+.num{font-family:var(--text);font-variant-numeric:tabular-nums lining-nums;white-space:nowrap}
+header{position:sticky;top:0;z-index:1000;background:var(--band);color:var(--band-ink);border-bottom:4px double var(--brass);padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left))}
+.hrow{display:flex;align-items:center;gap:10px;justify-content:space-between}
+h1{margin:0;font:italic 700 17px/1.1 var(--head);color:var(--brass);letter-spacing:.02em}
+.routes{display:flex;gap:6px;margin-top:8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.routes::-webkit-scrollbar{display:none}
+.routes button{flex:none;min-height:42px;padding:4px 16px;border-radius:21px;border:1px solid rgba(184,149,90,.55);background:transparent;color:var(--band-ink);font:700 18px/1 var(--head);white-space:nowrap;cursor:pointer}
+.routes button[aria-pressed=true]{background:var(--band-ink);color:var(--band);border-color:var(--band-ink)}
+.refresh{flex:none;min-width:44px;height:44px;border-radius:22px;border:1px solid var(--brass);background:transparent;color:var(--band-ink);padding:0 14px;cursor:pointer;font-size:14px}
+.seg{display:grid;grid-template-columns:1fr 1fr;margin-top:10px;background:rgba(239,228,200,.1);border:1px solid rgba(184,149,90,.45);border-radius:10px;padding:3px}
+.seg button{min-height:44px;border:0;border-radius:7px;background:transparent;color:var(--band-ink);font-weight:600;cursor:pointer;padding:4px 8px;line-height:1.15}
+.seg button[aria-pressed=true]{background:var(--band-ink);color:var(--band)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px 4px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:18px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:600;text-decoration:none}
+.chip.warn{background:var(--orange);border-color:var(--orange);color:var(--bg)}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.demo{margin:10px 16px 0;padding:10px 12px;border-radius:10px;background:var(--orange-soft);font-size:14px}
+main{display:grid;gap:0;max-width:1240px;margin:0 auto}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);column-gap:28px;padding:0 16px}.wide{grid-column:1/-1}}
+section{padding:18px 16px 8px}
+h2{font:700 21px/1.15 var(--head);margin:0 0 12px;padding-bottom:6px;border-bottom:1px solid var(--brass);display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+h2 small{font:italic 400 13px var(--text);color:var(--mute)}
+.daytog{display:inline-grid;grid-template-columns:1fr 1fr;gap:2px;margin:0 0 12px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.daytog button{min-height:40px;padding:4px 16px;border:0;border-radius:7px;background:transparent;color:var(--mute);font-weight:600;cursor:pointer}
+.daytog button[aria-pressed=true]{background:var(--band);color:var(--band-ink)}
+.board{list-style:none;margin:0;padding:0}
+.dep{display:grid;grid-template-columns:6.9em minmax(0,1fr) auto;align-items:center;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.dep .t{font-size:30px;font-weight:700;line-height:1}.dep .t small{font-size:13px;font-weight:600;margin-left:2px}
+.dep .t s{display:block;font-size:15px;color:var(--mute);font-weight:500}
+.dep .mid{font-size:14px;color:var(--mute);line-height:1.3}
+.dep .mid b{color:var(--ink);font-weight:600;font-size:16px}
+.nextcard{margin:0 0 16px;padding:14px 16px;background:var(--card);border:1px solid var(--brass);border-left:5px solid var(--orange);border-radius:8px}
+.nextcard .lbl{font:italic 700 15px var(--head);color:var(--mute);margin-bottom:8px}
+.nextcard dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;margin:0;align-items:baseline}
+.nextcard dt{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute)}
+.nextcard dd{margin:0;font-size:19px;font-weight:600;line-height:1.25}
+.nextcard dd.big{font-size:32px;font-weight:700;line-height:1}.nextcard dd.big small{font-size:14px;margin-left:3px}
+.nextcard .sub{display:block;font-size:13px;font-weight:400;color:var(--mute);margin-top:2px}
+.nextcard a.boatlink{color:var(--orange);font-weight:700;text-decoration:none}
+.dep .boat{grid-column:2/-1;font-size:13px;line-height:1.35;color:var(--mute)}
+.dep .exp{font-weight:600;color:var(--ink);font-size:15px}
+.mute{color:var(--mute);font-weight:400}
+h3.later{font:italic 700 15px var(--head);color:var(--mute);margin:4px 0 0}
+.dep .boat a,.vlist a.nm{color:var(--orange);font-weight:700;text-decoration:none;cursor:pointer}
+.est{border-bottom:1px dotted currentColor}
+.dep .st{text-align:right;font-size:14px;font-weight:600}
+.dep .st .in{display:block;font:600 18px/1.15 var(--text);color:var(--ink)}
+.dep.next{background:linear-gradient(90deg,var(--orange-soft),transparent);margin:0 -16px;padding-inline:16px;border-left:4px solid var(--orange)}
+.dep.next .t{color:var(--orange)}
+.late{color:var(--orange)}.ontime{color:var(--ok)}.cx{color:var(--orange);text-decoration:line-through}
+.dep.gone{opacity:.45}
+details.earlier summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--mute);font-size:14px}
+.empty{padding:18px;border-radius:8px;background:var(--card);color:var(--mute);font-style:italic}
+#map{height:min(58vh,440px);border-radius:6px;background:var(--water);overflow:hidden;z-index:1;border:1px solid var(--brass);box-shadow:0 0 0 4px var(--card),0 0 0 5px var(--line)}
+#map .leaflet-control-attribution{background:color-mix(in srgb,var(--bg) 85%,transparent);color:var(--mute);font-family:var(--text)}
+#map .leaflet-bar a{background:var(--bg);color:var(--ink);border-color:var(--line)}
+.vlist{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.vlist li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.vlist .nm{font-weight:700}.vlist .nm small{font-weight:400;font-style:italic;color:var(--mute);margin-left:6px}.vlist .sub{font-size:13px;color:var(--mute);line-height:1.4}.vlist .sub b{color:var(--ink);font-weight:600}.vlist .fix{font-size:12px;margin-top:2px}
+.vlist a{font-size:14px;font-weight:600;min-height:44px;display:inline-flex;align-items:center;color:var(--orange)}
+.vmk{position:relative}
+.vmk svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
+.vmk span{position:absolute;left:22px;top:12px;white-space:nowrap;font:600 12px var(--text);background:var(--bg);color:var(--ink);padding:1px 6px;border-radius:4px;border:1px solid var(--brass);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.vmk span i{font-style:normal;font-weight:400;color:var(--mute)}
+.gatemk{position:absolute;left:0;top:0;transform:translate(-50%,10px);font:700 12px var(--body);color:#fff;background:var(--orange);border-radius:3px;padding:2px 7px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.term{position:absolute;left:0;top:0;transform:translate(-50%,calc(-100% - 8px));font:italic 700 11px var(--head);color:var(--band-ink);background:var(--band);border-radius:3px;padding:2px 6px;white-space:nowrap}.term::after{content:'';position:absolute;left:50%;bottom:-11px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--band);border:2px solid #fff}
+.alert{padding:12px 14px;border-radius:6px;background:var(--card);margin-bottom:10px;border-left:4px solid var(--mute)}
+.alert.hit{border-left-color:var(--orange)}
+.alert.sca{background:var(--orange-soft);border-left-color:var(--orange)}
+.alert h3{margin:0 0 4px;font:700 16px/1.3 var(--head)}
+.alert p{margin:4px 0 0;font-size:14px;white-space:pre-line;overflow-wrap:anywhere}
+.alert .meta{font-size:13px;color:var(--mute)}
+.alert details summary{cursor:pointer;font-size:14px;color:var(--mute);min-height:32px;display:flex;align-items:center}
+footer{padding:20px 16px max(28px,env(safe-area-inset-bottom));color:var(--mute);font-size:13px;max-width:1240px;margin:0 auto;border-top:4px double var(--line)}
+footer a{color:var(--mute)}
+:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.spin{animation:spin 1s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+@media(max-width:380px){.dep{grid-template-columns:6.2em minmax(0,1fr) auto;gap:4px 8px}.dep .t{font-size:28px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <h1>Golden Gate Ferry</h1>
+    <button id="refresh" class="refresh" aria-label="Refresh now">↻</button>
+  </div>
+  <nav class="routes" id="routes" aria-label="Route"></nav>
+  <div class="seg" id="dirs" role="group" aria-label="Direction"></div>
+</header>
+<div id="demo" class="demo" hidden>Showing sample data, not live service. The live feeds load once this page is deployed with its Firebase backend.</div>
+<nav class="chips" id="chips" aria-label="Status"></nav>
+<main>
+  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div></section>
+  <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of Golden Gate Ferry vessel positions"></div><ul class="vlist" id="vlist"></ul></section>
+  <section id="alerts" class="wide"><h2>Golden Gate Ferry alerts <small id="aage"></small></h2><div id="alist"></div></section>
+  <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
+</main>
+<footer>
+  Schedule, predictions and alerts: 511 SF Bay. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
+  Not affiliated with Golden Gate Ferry. Check the <a href="https://www.goldengate.org/ferry/schedules-maps/">official schedule</a> before you travel.
+  <div id="updated" class="num" style="margin-top:6px"></div>
+</footer>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const TZ = "America/Los_Angeles";
+const TERMINALS = [
+  { name: "Sausalito", ll: [37.8565, -122.4784] },
+  { name: "SF Ferry Building", ll: [37.7955, -122.3925] },
+  { name: "Larkspur", ll: [37.9456, -122.5085] },
+  { name: "Tiburon", ll: [37.8727, -122.4559] },
+  { name: "Angel Island", ll: [37.8685, -122.4349] },
+];
+// ?route=LSSF (or ?route=larkspur) opens a route directly, e.g. for a shared link or home-screen icon.
+const routeParam = new URLSearchParams(location.search).get("route");
+const state = { schedule: null, live: [], alerts: [], marine: null, vessels: null, demo: false, route: routeParam || store.get("route"), dir: routeParam ? null : store.get("dir") };
+
+// ---------- time helpers ----------
+const nowMin = () => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value])); return +p.hour * 60 + +p.minute; };
+const fmtMin = (m) => { m = ((m % 1440) + 1440) % 1440; const h = Math.floor(m / 60), mm = String(m % 60).padStart(2, "0"); return `${h % 12 || 12}:${mm}`; };
+const ampm = (m) => (((m % 1440) + 1440) % 1440 < 720 ? "AM" : "PM");
+const isoToMin = (iso) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return +p.hour * 60 + +p.minute; };
+const ago = (iso) => { if (!iso) return ""; const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000); return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const clock = (iso) => iso ? new Date(iso).toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
+const short = (n) => String(n).replace(/\s*Ferry Terminal[^(]*/i, "").replace(/,[^(]*/, "").replace(/^San Francisco[^(]*/i, "San Francisco ").replace(/\s+/g, " ").trim();
+const dirKey = (d) => d.id ? `${d.id}|${d.from}` : d.from; // id = GTFS direction; from keeps old saved choices sane
+
+// ---------- data ----------
+async function api(name) {
+  const r = await fetch(`/api/${name}`, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`${name} ${r.status}`);
+  return r.json();
+}
+
+function demoData() {
+  const n = nowMin(), base = Math.floor(n / 60) * 60;
+  const mk = (from, to, offs) => ({ from, to, fromStop: from, toStop: to, trips: offs.map((o, i) => ({ tripId: `${from.slice(0,3)}${i}`, dep: base + o, arr: base + o + 30, stops: [from, to], bikes: true })) });
+  return {
+    schedule: { serviceDate: "", routes: [
+      { id: "SAUS", name: "Sausalito", directions: [mk("Sausalito Ferry Terminal", "San Francisco Ferry Terminal", [-110, -40, 25, 95, 165, 235, 305]), mk("San Francisco Ferry Terminal", "Sausalito Ferry Terminal", [-75, -5, 60, 130, 200, 270, 340])] },
+      { id: "LARK", name: "Larkspur", directions: [mk("Larkspur Ferry Terminal", "San Francisco Ferry Terminal", [-30, 15, 75, 150])] },
+    ] },
+    live: [{ tripId: "Sau2", stopId: "Sausalito Ferry Terminal", aimedDep: null, expectedDep: null, delay: 4 }],
+    alerts: [{ id: "d1", header: "Sample alert: Sausalito 3:05 PM departure operated by a smaller vessel", description: "This is example text so you can see how alerts look.", informed: [{ route: "SAUS" }], periods: [] }],
+    marine: { zones: ["PZZ530"], alerts: [{ id: "m1", event: "Small Craft Advisory", smallCraft: true, headline: "Sample: Small Craft Advisory until 9 PM this evening", description: "* WHAT...West winds 15 to 25 kt with gusts up to 30 kt.\n* WHERE...San Francisco Bay north of the Bay Bridge.", areas: "San Pablo Bay, Suisun Bay, the West Delta and the San Francisco Bay north of the Bay Bridge", ends: null }] },
+    vessels: { provider: "sample", vessels: [
+      { mmsi: "0", name: "SAMPLE A", lat: 37.835, lon: -122.445, sog: 14.2, cog: 125, heading: 125, time: new Date(Date.now() - 20000).toISOString() },
+      { mmsi: "1", name: "SAMPLE B", lat: 37.8562, lon: -122.4779, sog: 0, cog: 0, heading: 300, time: new Date(Date.now() - 140000).toISOString() },
+    ] },
+  };
+}
+
+async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"]) {
+  $("refresh").innerHTML = '<span class="spin">↻</span>';
+  const res = await Promise.allSettled(parts.map(api));
+  parts.forEach((p, i) => {
+    const r = res[i];
+    if (r.status !== "fulfilled") return;
+    const v = r.value;
+    if (p === "schedule") state.schedule = v;
+    if (p === "live") state.live = v.predictions || [];
+    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt;
+    if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
+    if (p === "vessels") state.vessels = v;
+  });
+  if (!state.schedule && res[parts.indexOf("schedule")]?.status === "rejected") {
+    Object.assign(state, demoData(), { demo: true });
+  }
+  state.loadedAt = new Date().toISOString();
+  $("refresh").textContent = "↻";
+  render();
+}
+
+// ---------- render ----------
+function currentRoute() {
+  const rs = state.schedule?.routes || [];
+  const want = String(state.route || "").toLowerCase();
+  return rs.find((r) => r.id.toLowerCase() === want || routeName(r).toLowerCase() === want) || rs.find((r) => /sausalito/i.test(r.name)) || rs[0];
+}
+
+// "Larkspur - San Francisco Ferry" -> "Larkspur"; the commuter routes lead.
+const routeName = (r) => r.name.replace(/\s*-\s*San Francisco.*$/i, "").replace(/\s*Ferry$/i, "");
+const ROUTE_ORDER = [/^Larkspur/i, /^Sausalito/i, /^Tiburon/i];
+const routeRank = (r) => { const i = ROUTE_ORDER.findIndex((re) => re.test(routeName(r))); return i < 0 ? 9 : i; };
+// Live boats working the selected route: their current or next run is one of its trips.
+function routeBoats() {
+  const r = currentRoute();
+  const ids = new Set((r?.directions || []).flatMap((d) => d.trips.map((t) => t.tripId)));
+  const vs = state.vessels?.vessels || [];
+  if (state.vessels?.provider === "sample") return vs.slice(); // sample boats aren't matched to runs
+  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId));
+}
+const sortedRoutes = (rs) => rs.slice().sort((a, b) => routeRank(a) - routeRank(b) || routeName(a).localeCompare(routeName(b)));
+
+function renderHeader() {
+  const rs = state.schedule?.routes || [];
+  const route = currentRoute();
+  $("routes").innerHTML = sortedRoutes(rs).map((r) => `<button type="button" data-route="${esc(r.id)}" aria-pressed="${r === route}">${esc(routeName(r))}</button>`).join("");
+  const dirs = route?.directions || [];
+  if (!dirs.some((d) => dirKey(d) === state.dir)) {
+    const morning = nowMin() < 720;
+    const pick = dirs.find((d) => !/^san francisco/i.test(short(d.from)) === morning) || dirs[0]; // into SF in the morning
+    state.dir = pick && dirKey(pick);
+  }
+  $("dirs").innerHTML = dirs.slice(0, 2).map((d) => `<button type="button" data-from="${esc(dirKey(d))}" aria-pressed="${dirKey(d) === state.dir}">${esc(short(d.from))} → ${esc(short(d.to))}</button>`).join("");
+  $("dirs").hidden = dirs.length < 2;
+  document.title = route ? `${routeName(route)} ferry` : "GG Ferry Board";
+}
+
+// ---------- live boats (server matches each to its trip: see trackVessels in functions/lib.js) ----------
+const mi = (km) => `${(km * 0.621).toFixed(1)} mi`;
+const lateTxt = (d) => (Math.abs(d) < 2 ? "on time" : d > 0 ? `${d} min late` : `${-d} min early`);
+const NAV = { 0: "under way", 1: "at anchor", 2: "not under command", 3: "restricted", 5: "moored", 8: "sailing" };
+const liveBoats = () => state.vessels?.vessels || [];
+const boatFor = (trip) => liveBoats().find((v) => v.next?.tripId === trip.tripId || v.trip?.tripId === trip.tripId);
+function boatWhere(v) {
+  if (v.trip) return `${v.trip.remainingKm < 0.3 ? "arriving at" : `${mi(v.trip.remainingKm)} from`} ${short(v.trip.to)}, due ${fmtMin(v.trip.eta)} ${ampm(v.trip.eta)} (${lateTxt(v.trip.arrDelay)})`;
+  if (!v.nearest) return (v.sog || 0) > 1 ? "under way" : "stopped"; // sample data has no server matching
+  if (v.state === "docked") return `docked at ${short(v.nearest.terminal)}`;
+  if (v.state === "stopped") return `stopped ${mi(v.nearest.km)} from ${short(v.nearest.terminal)}`;
+  return `under way ${mi(v.nearest.km)} from ${short(v.nearest.terminal)}, not on a scheduled run`;
+}
+const gateTxt = (t) => (t.gate ? `Gate ${esc(t.gate)} · ` : ""); // the gate you board at
+const boatLink = (v) => `<a class="boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>`;
+function boatLine(v, trip) {
+  if (v.next?.tripId === trip.tripId && v.trip) return `${boatLink(v)} is on its way in: ${esc(boatWhere(v))}`;
+  return `${boatLink(v)}: ${esc(boatWhere(v))}`;
+}
+
+// tripId -> what the live boats tell us: which boat runs it and how late it should be. A boat's
+// delay carries down its block (the trips it runs in order), shrinking where the timetable has slack.
+const TURNAROUND_MIN = 5; // keep in step with functions/lib.js
+let fcCache = { key: null, map: new Map() };
+function forecasts() {
+  if (fcCache.key === state.vessels && fcCache.sched === state.schedule) return fcCache.map;
+  const map = new Map();
+  const byBlock = {};
+  const seen = new Set();
+  for (const r of state.schedule?.routes || []) for (const d of r.directions) for (const t of d.trips) {
+    if (!t.block || seen.has(t.tripId)) continue;
+    seen.add(t.tripId);
+    const tm = t.full?.times; // whole-trip times for legs of multi-stop trips
+    (byBlock[t.block] ||= []).push({ tripId: t.tripId, dep: tm ? tm[0][1] : t.dep, arr: tm ? tm[tm.length - 1][0] : t.arr });
+  }
+  for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
+  for (const v of liveBoats()) {
+    if (v.trip) map.set(v.trip.tripId, { boat: v, underway: true, delay: 0, arrDelay: v.trip.arrDelay, est: true });
+    if (!v.next) continue;
+    const chain = v.next.block && byBlock[v.next.block] ? byBlock[v.next.block].filter((t) => t.dep >= v.next.dep) : [v.next];
+    let estDep = v.next.estDep, prevArr = null;
+    chain.forEach((t, i) => {
+      if (i > 0) estDep = Math.max(t.dep, prevArr + TURNAROUND_MIN);
+      const delay = estDep - t.dep;
+      if (!map.has(t.tripId)) map.set(t.tripId, { boat: v, delay, est: true, role: i === 0 ? (v.trip ? "inbound" : v.state) : "later" });
+      prevArr = t.arr + delay;
+    });
+  }
+  fcCache = { key: state.vessels, sched: state.schedule, map };
+  return map;
+}
+
+function predictionFor(trip, dir) {
+  const ps = state.live.filter((p) => p.tripId === trip.tripId);
+  const p = ps.find((x) => x.stopId === (trip.fromStop || dir.fromStop)) || ps[0];
+  if (!p) {
+    // No 511 prediction (GF publishes none): estimate from the live boats.
+    const f = forecasts().get(trip.tripId);
+    if (!f || !f.underway) return f || null;
+    // The boat is on this trip already. If it hasn't reached the rider's stop yet, estimate its
+    // departure from there; otherwise the rider's leg is under way.
+    const se = f.boat.trip?.stopEtas || [];
+    const b = se[trip.board ?? 0], a = se[trip.alight ?? se.length - 1];
+    const arrDelay = a && !a.passed && a.eta != null ? a.eta - trip.arr : f.arrDelay;
+    if (b && !b.passed && (trip.board ?? 0) > 0) {
+      const estDep = Math.max(trip.dep, b.eta + 1);
+      return { boat: f.boat, est: true, delay: estDep - trip.dep, arrDelay, approaching: b };
+    }
+    return { ...f, arrDelay };
+  }
+  if (p.delay != null) return { delay: p.delay };
+  if (!p.expectedDep) return null;
+  const exp = isoToMin(p.expectedDep);
+  const aimed = p.aimedDep ? isoToMin(p.aimedDep) : trip.dep % 1440;
+  return { delay: ((exp - aimed + 2160) % 1440) - 720 };
+}
+
+function renderBoard() {
+  const route = currentRoute();
+  const dir = route?.directions.find((d) => dirKey(d) === state.dir);
+  state.nextBoat = null; // the next boat's departure, for the gate label on the map
+  $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips` : "";
+  if (!dir) { $("board").innerHTML = `<li class="empty">${state.schedule ? "No sailings scheduled today on this route." : "Loading the schedule…"}</li>`; $("earlier").innerHTML = ""; return; }
+  const n = nowMin();
+  const alertForRoute = state.alerts.some((a) => (a.informed || []).some((i) => i.route === route.id));
+  const rows = dir.trips.map((t) => {
+    const p = predictionFor(t, dir);
+    const eff = t.dep + (p ? p.delay : 0);
+    return { t, p, eff, gone: eff < n - 1 };
+  });
+  const upcoming = rows.filter((r) => !r.gone), past = rows.filter((r) => r.gone);
+  // Once today's last boat has gone, lead with tomorrow (unless the rider picked Today).
+  const todayDone = !upcoming.length;
+  const showTomorrow = state.day === "tomorrow" || (state.day !== "today" && todayDone);
+  state.showingTomorrow = showTomorrow;
+  $("daytog").innerHTML = `<button type="button" data-day="today" aria-pressed="${!showTomorrow}">Today${todayDone ? " · done" : ""}</button><button type="button" data-day="tomorrow" aria-pressed="${showTomorrow}">Tomorrow</button>`;
+  const inTxt = (r) => { const u = r.eff - n; return r.gone ? (r.p?.underway ? "Under way" : "Departed") : u <= 0 ? "Now" : u < 60 ? `in ${u} min` : `in ${Math.floor(u / 60)} h ${u % 60} m`; };
+  const estMark = (p, html) => p?.est ? `<span class="est" title="Estimated from the boat's live position">${html}</span>` : html;
+  // Question 2: when will it actually go?
+  const expected = (r) => {
+    const { t, p, eff } = r;
+    if (!p) return `<span class="mute">Scheduled · no live data yet</span>`;
+    if (p.underway) return estMark(p, `Left · arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)}`);
+    if (Math.abs(p.delay) < 2) return `<span class="ontime">${estMark(p, `${p.est ? "Expected " : ""}on time`)}</span>`;
+    if (p.delay > 0) return `<span class="late">${estMark(p, `Expected ${p.est ? "~" : ""}${fmtMin(eff)} ${ampm(eff)} · ${p.delay} min late`)}</span>`;
+    return `<span class="ontime">${estMark(p, `Expected ${fmtMin(eff)} ${ampm(eff)} · ${-p.delay} min early`)}</span>`;
+  };
+  // Question 3: which boat, and (for the next sailing) where it is now.
+  const vessel = (r, full) => {
+    const b = r.p?.boat;
+    if (!b) return full ? `<span class="mute">Not known yet (shows once the boat reports its position)</span>` : "";
+    if (!full) return boatLink(b);
+    if (r.p.approaching) { const st = r.p.approaching; return `${boatLink(b)}<span class="sub">${esc(`on its way: ${st.km < 0.3 ? "arriving at" : `${mi(st.km)} from`} ${short(st.name)}, due ${fmtMin(st.eta)} ${ampm(st.eta)}`)}</span>`; }
+    const role = r.p.underway ? "" : r.p.role === "inbound" ? "on its way in: " : r.p.role === "later" ? "on an earlier run now, " : "";
+    return `${boatLink(b)}<span class="sub">${esc(role + boatWhere(b))}</span>`;
+  };
+  const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
+  const row = (r) => {
+    const { t, p } = r, v = vessel(r);
+    return `<li class="dep${r.gone ? " gone" : ""}">
+      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
+      <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span></div>
+      <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
+  };
+  const earlierHtml = past.length ? `<details class="earlier"><summary>Earlier today (${past.length})</summary><ol class="board">${past.map(row).join("")}</ol></details>` : "";
+  if (showTomorrow) return renderTomorrow(route, todayDone, earlierHtml);
+  const first = upcoming[0];
+  if (first) state.nextBoat = { trip: first.t, from: dir.from };
+  const card = first ? `<div class="nextcard" aria-live="polite">
+      <div class="lbl">Next boat from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
+      <dl>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from Gate ${esc(first.t.gate)}</span>` : ""}</dd>
+        <dt>Expected</dt><dd>${expected(first)}<span class="sub">Leaves ${inTxt(first).replace(/^in /, "in ")} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
+        <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
+      </dl></div>` : "";
+  $("board").innerHTML = first ? `<li>${card}</li>` + (upcoming.length > 1 ? `<li><h3 class="later">Later today</h3></li>` + upcoming.slice(1).map(row).join("") : "")
+    : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`;
+  $("earlier").innerHTML = earlierHtml;
+}
+
+// Tomorrow's timetable: scheduled times only; expected times and vessels come once boats are out.
+const dayName = (ymd) => ymd ? new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8), 12)).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" }) : "tomorrow";
+function renderTomorrow(route, todayDone, earlierHtml) {
+  const tm = state.schedule?.tomorrow;
+  const r = tm?.routes.find((x) => x.id === route.id);
+  const today = route.directions.find((d) => dirKey(d) === state.dir);
+  const d = r?.directions.find((x) => dirKey(x) === state.dir) || r?.directions.find((x) => x.from === today?.from);
+  const day = dayName(tm?.serviceDate);
+  $("svc").textContent = `${day} · ${d ? d.trips.length : 0} trips`;
+  $("earlier").innerHTML = todayDone ? earlierHtml : "";
+  if (!d || !d.trips.length) {
+    $("board").innerHTML = `<li class="empty">${todayDone ? "No more sailings today. " : ""}No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
+    return;
+  }
+  const f = d.trips[0];
+  const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
+  const card = `<div class="nextcard">
+      <div class="lbl">${todayDone ? "No more sailings today. " : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
+      <dl>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(f.dep)}<small>${ampm(f.dep)}</small>${f.gate ? `<span class="sub">from Gate ${esc(f.gate)}</span>` : ""}</dd>
+        <dt>Arrives</dt><dd>${fmtMin(f.arr)} ${ampm(f.arr)}<span class="sub">at ${where(f)}</span></dd>
+        <dt>Vessel</dt><dd><span class="mute">Shown once the boats are out ${esc(day.split(",")[0])} morning</span></dd>
+      </dl></div>`;
+  const row = (t) => `<li class="dep">
+      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
+      <div class="mid"><div class="exp"><span class="mute">Scheduled</span></div>${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr)}</span></div>
+      <div class="st"></div></li>`;
+  $("board").innerHTML = `<li>${card}</li>` + (d.trips.length > 1 ? `<li><h3 class="later">Later ${esc(day.split(",")[0])}</h3></li>` + d.trips.slice(1).map(row).join("") : "");
+}
+
+function renderChips() {
+  const route = currentRoute();
+  const hits = state.alerts.filter((a) => !route || !(a.informed || []).length || (a.informed || []).some((i) => i.route === route.id || (!i.route && !i.stop)));
+  const marine = (state.marine?.alerts || []).filter(advisoryHitsShownDay);
+  const sca = marine.filter((m) => m.smallCraft);
+  const other = marine.filter((m) => !m.smallCraft);
+  const c = [];
+  c.push(state.alerts.length ? `<a class="chip${hits.length ? " warn" : ""}" href="#alerts">${state.alerts.length} ferry alert${state.alerts.length > 1 ? "s" : ""}</a>` : `<a class="chip" href="#alerts"><span class="dot"></span>No ferry alerts</a>`);
+  if (sca.length) c.push(`<a class="chip warn" href="#marine">Small Craft Advisory</a>`);
+  other.forEach((m) => c.push(`<a class="chip warn" href="#marine">${esc(m.event)}</a>`));
+  if (state.marine && !marine.length) c.push(`<a class="chip" href="#marine"><span class="dot"></span>No marine advisories ${state.showingTomorrow ? "tomorrow" : "during sailings"}</a>`);
+  const vs = routeBoats();
+  c.push(`<a class="chip" href="#vessels">${vs.filter((v) => v.state === "underway").length} under way · ${vs.length} live</a>`);
+  $("chips").innerHTML = c.join("");
+}
+
+function renderAlerts() {
+  const route = currentRoute();
+  $("aage").textContent = state.alertsAt ? `checked ${ago(state.alertsAt)}` : "";
+  $("alist").innerHTML = state.alerts.length ? state.alerts.map((a) => {
+    const hit = route && (a.informed || []).some((i) => i.route === route.id);
+    const until = (a.periods || []).map((p) => p.end).filter(Boolean).sort()[0];
+    return `<article class="alert${hit ? " hit" : ""}"><h3>${esc(a.header || "Service alert")}</h3>
+      ${until ? `<div class="meta">Until ${esc(clock(new Date(until * 1000).toISOString()))}</div>` : ""}
+      ${a.description && a.description !== a.header ? `<p>${esc(a.description)}</p>` : ""}
+      ${a.url ? `<p><a href="${esc(a.url)}">More information</a></p>` : ""}</article>`;
+  }).join("") : `<div class="empty">No active Golden Gate Ferry alerts.</div>`;
+}
+
+// ---------- marine advisories vs sailing hours ----------
+// An advisory matters for a day only if it overlaps that day's sailings (first departure to last
+// arrival, all routes; for today, from now on). E.g. 9 PM Tue - 9 AM Wed misses all of Tuesday's.
+const laOffsetMin = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - ms) / 60000; };
+const pacificMs = (ymd, min) => { const g = Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)) + min * 60000; return g - laOffsetMin(g) * 60000; };
+function sailingWindow(sched, fromNow) {
+  let lo = Infinity, hi = -Infinity;
+  for (const r of sched?.routes || []) for (const d of r.directions) for (const t of d.trips) { lo = Math.min(lo, t.dep); hi = Math.max(hi, t.arr); }
+  if (!isFinite(lo)) return null;
+  const w = [pacificMs(sched.serviceDate, lo), pacificMs(sched.serviceDate, hi)];
+  if (fromNow) w[0] = Math.max(w[0], Date.now());
+  return w[0] < w[1] ? w : null;
+}
+function advisoryDays(a) {
+  const on = Date.parse(a.onset || "") || 0, end = Date.parse(a.ends || "") || Infinity;
+  const hit = (w) => !!w && on < w[1] && end > w[0];
+  const tm = state.schedule?.tomorrow;
+  return { today: hit(sailingWindow(state.schedule, true)), tomorrow: hit(sailingWindow(tm, false)), tomorrowName: tm ? dayName(tm.serviceDate).split(",")[0] : "tomorrow" };
+}
+const advisoryHitsShownDay = (a) => { const d = advisoryDays(a); return state.showingTomorrow ? d.tomorrow : d.today; };
+
+function renderMarine() {
+  const m = state.marine;
+  $("mage").textContent = state.marineAt ? `checked ${ago(state.marineAt)}` : "";
+  $("fz").textContent = (m?.zones || ["PZZ530"]).join(", ");
+  const list = m?.alerts || [];
+  // Only advisories that overlap the sailings of the day shown on the board (Today or Tomorrow).
+  const dayName = state.showingTomorrow ? `${advisoryDays({}).tomorrowName}'s` : "today's";
+  const card = (a) => {
+    const when = `${a.onset ? `${esc(clock(a.onset))} – ` : "Until "}${a.ends ? esc(clock(a.ends)) : "further notice"}`;
+    return `<article class="alert${a.smallCraft ? " sca" : " hit"}">
+      <h3>${esc(a.event)}</h3><div class="meta"><b>During ${esc(dayName)} sailings</b> · ${when} · ${esc(a.areas || "")}</div>`;
+  };
+  const relevant = list.filter(advisoryHitsShownDay);
+  const body = (a) => `${a.headline ? `<p>${esc(a.headline)}</p>` : ""}
+      ${a.description || a.instruction ? `<details><summary>Full text</summary><p>${esc(a.description || "")}${a.instruction ? "\n\n" + esc(a.instruction) : ""}</p></details>` : ""}</article>`;
+  $("mlist").innerHTML = !m ? `<div class="empty">Loading NWS marine alerts…</div>`
+    : relevant.length ? relevant.map((a) => card(a) + body(a)).join("") : `<div class="empty">No small craft advisories or other marine alerts during ${esc(dayName)} sailings. <a href="https://forecast.weather.gov/shmrn.php?mz=pzz530">Bay forecast</a></div>`;
+}
+
+// ---------- map ----------
+let map, vesselLayer, darkTiles, lightTiles;
+const isDark = () => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+function initMap() {
+  if (map || !window.L) return;
+  map = L.map("map", { zoomControl: false, attributionControl: true }).setView([37.828, -122.44], 12);
+  L.control.zoom({ position: "bottomright" }).addTo(map);
+  // OpenStreetMap's standard tiles need no key (CARTO's now do), toned to old-chart sepia with CSS;
+  // OSM has no dark style, so dark mode inverts the same tiles first.
+  const osm = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const attr = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  lightTiles = L.tileLayer(osm, { attribution: attr, maxZoom: 18, className: "tiles-sepia" });
+  darkTiles = L.tileLayer(osm, { attribution: attr, maxZoom: 18, className: "tiles-sepia-dark" });
+  (isDark() ? darkTiles : lightTiles).addTo(map);
+  routeLayer = L.layerGroup().addTo(map);
+  vesselLayer = L.layerGroup().addTo(map);
+}
+// Draw the selected route's real track (GTFS shape) and its terminals, and zoom to fit.
+let routeLayer, drawnRoute = null;
+const terminalOf = (n) => TERMINALS.find((t) => (short(n) === "San Francisco" ? t.name === "SF Ferry Building" : t.name === short(n)));
+function drawRoute(route) {
+  if (!map || !route || drawnRoute === route.id + state.schedule?.serviceDate) return;
+  drawnRoute = route.id + state.schedule?.serviceDate;
+  routeLayer.clearLayers();
+  const brass = getComputedStyle(document.documentElement).getPropertyValue("--brass").trim() || "#b8955a";
+  const pts = [];
+  for (const d of route.directions) if (d.path?.length > 1) { L.polyline(d.path, { color: brass, weight: 2.5, opacity: .85, dashArray: "2 6" }).addTo(routeLayer); pts.push(...d.path); }
+  const terms = new Set();
+  for (const d of route.directions) for (const t of d.trips) t.stops.forEach((s) => { const tm = terminalOf(s); if (tm) terms.add(tm); });
+  for (const t of terms) { L.marker(t.ll, { icon: L.divIcon({ className: "", html: `<span class="term">${esc(t.name)}</span>`, iconSize: [0, 0] }), interactive: false, zIndexOffset: -1000 }).addTo(routeLayer); pts.push(t.ll); }
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+}
+// Where to board the next boat: a gate tag under its departure terminal.
+let gateLayer;
+function drawGate() {
+  if (!map) return;
+  (gateLayer ||= L.layerGroup().addTo(map)).clearLayers();
+  const nb = state.showingTomorrow ? null : state.nextBoat;
+  const tm = nb?.trip.gate && terminalOf(nb.from);
+  if (!tm) return;
+  L.marker(tm.ll, { icon: L.divIcon({ className: "", html: `<span class="gatemk">Gate ${esc(nb.trip.gate)} · ${fmtMin(nb.trip.dep)} ${ampm(nb.trip.dep)}</span>`, iconSize: [0, 0] }), interactive: false, zIndexOffset: 500 }).addTo(gateLayer);
+}
+function boatIcon(v) {
+  const moving = (v.sog || 0) > 1;
+  const rot = v.heading ?? v.cog ?? 0;
+  const shape = moving ? `<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange);stroke:var(--bg)" stroke-width="1.5"/>` : `<circle cx="10" cy="10" r="6" style="fill:var(--band);stroke:var(--brass)" stroke-width="2"/>`;
+  return L.divIcon({ className: "", iconSize: [20, 20], iconAnchor: [10, 10],
+    html: `<div class="vmk"><svg width="20" height="20" viewBox="0 0 20 20" style="transform:rotate(${moving ? rot : 0}deg)">${shape}</svg><span>${esc(v.name)}${v.trip ? ` <i>→ ${esc(short(v.trip.to))} ${esc(fmtMin(v.trip.eta))}${v.trip.arrDelay >= 2 ? ` · ${v.trip.arrDelay} late` : ""}</i>` : ""}</span></div>` });
+}
+const markers = new Map();
+// The map popup says only where the boat is headed; the list below the map has the rest.
+function boatPopup(v) {
+  const where = v.trip ? `Bound for ${short(v.trip.to)}` : v.next ? `Next run to ${short(v.next.to)}` : boatWhere(v).replace(/^./, (c) => c.toUpperCase());
+  return `<b>${esc(v.name)}</b><br>${esc(where)}`;
+}
+const ll = (v) => `${Math.abs(v.lat).toFixed(4)}° ${v.lat >= 0 ? "N" : "S"}, ${Math.abs(v.lon).toFixed(4)}° ${v.lon >= 0 ? "E" : "W"}`;
+// Everything we know about one live boat: where it is, the run it's on, its next run, raw AIS.
+function boatDetails(v, linkName) {
+  const nav = NAV[v.status];
+  const runs = [];
+  const legs = (t) => esc((t.stops?.length > 2 ? t.stops : [t.from, t.to]).map(short).join(" → "));
+  if (v.trip) runs.push(`On the <b>${fmtMin(v.trip.dep)} ${ampm(v.trip.dep)}</b> ${legs(v.trip)} (due ${fmtMin(v.trip.arr)} scheduled)`);
+  if (v.next) runs.push(`Next: <b>${fmtMin(v.next.dep)} ${ampm(v.next.dep)}</b> ${legs(v.next)}${v.next.gate ? ` · Gate ${esc(v.next.gate)}` : ""}, ${v.next.depDelay >= 2 ? `leaving ~${fmtMin(v.next.estDep)} (${v.next.depDelay} min late)` : "on time"}`);
+  const raw = [v.sog != null ? `${v.sog.toFixed(1)} kn` : null, v.cog != null ? `course ${Math.round(v.cog)}°` : null, v.heading != null ? `heading ${Math.round(v.heading)}°` : null, ll(v), `fix ${ago(v.time)}`].filter(Boolean).join(" · ");
+  const name = linkName ? `<a class="nm boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>` : `<span class="nm">${esc(v.name)}</span>`;
+  return `<div class="nm">${name}${nav ? `<small>${esc(nav)}</small>` : ""}</div>
+    <div class="sub"><b>${esc(boatWhere(v).replace(/^./, (c) => c.toUpperCase()))}</b></div>
+    ${runs.map((r) => `<div class="sub">${r}</div>`).join("")}
+    <div class="sub fix num">${esc(raw)}</div>`;
+}
+function renderVessels() {
+  const vd = state.vessels;
+  const vs = routeBoats().sort((a, b) => (b.sog || 0) - (a.sog || 0));
+  $("vprov").textContent = vd?.provider ? `via ${vd.provider}` : "";
+  $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? vd.provider : "AIS";
+  initMap();
+  drawRoute(currentRoute());
+  drawGate();
+  if (vesselLayer) {
+    vesselLayer.clearLayers();
+    markers.clear();
+    vs.forEach((v) => markers.set(v.mmsi, L.marker([v.lat, v.lon], { icon: boatIcon(v), title: v.name }).bindPopup(boatPopup(v)).addTo(vesselLayer)));
+  }
+  $("vlist").innerHTML = vd?.note ? `<li><span></span><span class="sub">${esc(vd.note)}</span></li>` : vs.length ? vs.map((v) => {
+    const moving = v.state === "underway";
+    return `<li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${moving ? '<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange)"/>' : '<circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="3"/>'}</svg>
+      <div>${boatDetails(v, true)}</div></li>`;
+  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries reporting a live position (last ${state.vessels?.liveWithinMin || 10} min) right now.</span></li>`;
+}
+
+function render() {
+  $("demo").hidden = !state.demo;
+  renderHeader(); renderBoard(); renderChips(); renderAlerts(); renderMarine(); renderVessels();
+  $("updated").textContent = state.loadedAt ? `Updated ${clock(state.loadedAt)}` : "";
+}
+
+// ---------- events + polling ----------
+$("routes").addEventListener("click", (e) => { const b = e.target.closest("button[data-route]"); if (!b) return; state.route = b.dataset.route; store.set("route", state.route); state.dir = null; state.day = null; render(); });
+$("dirs").addEventListener("click", (e) => { const b = e.target.closest("button[data-from]"); if (!b) return; state.dir = b.dataset.from; store.set("dir", state.dir); render(); });
+$("refresh").addEventListener("click", () => load());
+$("daytog").addEventListener("click", (e) => { const b = e.target.closest("button[data-day]"); if (!b) return; state.day = b.dataset.day; renderBoard(); renderChips(); renderMarine(); drawGate(); });
+document.addEventListener("click", (e) => {
+  const a = e.target.closest(".boatlink"); if (!a) return;
+  const m = markers.get(a.dataset.mmsi); if (!m || !map) return;
+  e.preventDefault();
+  $("vessels").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  map.setView(m.getLatLng(), Math.max(map.getZoom(), 13)); m.openPopup();
+});
+if (!state.dir) state.dir = null;
+let tick = 0;
+setInterval(() => {
+  if (document.hidden || state.demo) return;
+  tick++;
+  load(tick % 5 === 0 ? ["live", "vessels", "alerts", "marine"] : ["live", "vessels"]);
+}, 60000);
+setInterval(() => { if (!document.hidden) { renderBoard(); renderChips(); drawGate(); } }, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !state.demo) load(); });
+new MutationObserver(() => { if (!map) return; const d = isDark(); if (d && map.hasLayer(lightTiles)) { map.removeLayer(lightTiles); darkTiles.addTo(map); } else if (!d && map.hasLayer(darkTiles)) { map.removeLayer(darkTiles); lightTiles.addTo(map); } }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+load();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+// Firebase Cloud Function that backs the GG Ferry board.
+// Routes (all GET, served under /api/** via the Hosting rewrite in firebase.json):
+//   /api/schedule  today's timetable for every Golden Gate Ferry route (511 GTFS)
+//   /api/live      real-time departure predictions (511 StopMonitoring)
+//   /api/alerts    Golden Gate Ferry service alerts (511 servicealerts)
+//   /api/marine    NWS marine alerts for SF Bay zones (small craft advisories etc.)
+//   /api/vessels   live GG Ferry positions (MarineTraffic API, or AISstream.io as fallback)
+const { onRequest } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { initializeApp } = require("firebase-admin/app");
+const { getFirestore } = require("firebase-admin/firestore");
+const { defineSecret, defineString } = require("firebase-functions/params");
+const L = require("./lib");
+
+initializeApp();
+// One document holds the AIS listener's state: { known: {mmsi: name}, fixes: {mmsi: fix}, updatedAt }.
+const vesselDoc = () => getFirestore().doc("live/vessels");
+
+const BAY511_KEY = defineSecret("BAY511_KEY");
+const MARINETRAFFIC_KEY = defineSecret("MARINETRAFFIC_KEY"); // set to "-" if you don't have one
+const AISSTREAM_KEY = defineSecret("AISSTREAM_KEY"); // set to "-" if you don't have one
+const OPERATOR = defineString("GG_OPERATOR_ID", { default: "GF" }); // 511 operator id for Golden Gate Ferry
+const MARINE_ZONES = defineString("MARINE_ZONES", { default: "PZZ530" }); // SF Bay north of the Bay Bridge: where all GG ferries sail
+const EXTRA_MMSIS = defineString("GG_MMSIS", { default: "" }); // optional comma list to pin vessels
+const VESSEL_TTL = defineString("VESSEL_TTL_SECONDS", { default: "90" });
+const CONTACT = defineString("NWS_CONTACT", { default: "ggferry-board (contact: you@example.com)" });
+
+const keyOf = (s) => {
+  const v = (s.value() || "").trim();
+  return v && v !== "-" ? v : null;
+};
+
+// ---- tiny cache: one instance (maxInstances: 1) so this also enforces 511's 60 req/hour limit ----
+const cache = new Map();
+async function cached(name, ttlSec, fn) {
+  const hit = cache.get(name);
+  const now = Date.now();
+  if (hit && hit.value && now - hit.at < ttlSec * 1000) return { ...hit.value, cachedAt: new Date(hit.at).toISOString() };
+  if (hit && hit.pending) return hit.pending;
+  const pending = (async () => {
+    try {
+      const value = await fn();
+      cache.set(name, { at: Date.now(), value });
+      return { ...value, cachedAt: new Date().toISOString() };
+    } catch (err) {
+      console.error(name, err);
+      if (hit && hit.value) {
+        cache.set(name, hit); // keep stale copy
+        return { ...hit.value, cachedAt: new Date(hit.at).toISOString(), stale: true, error: String(err.message || err) };
+      }
+      cache.delete(name);
+      throw err;
+    }
+  })();
+  cache.set(name, { ...(hit || {}), pending });
+  return pending;
+}
+
+async function get(url, opts = {}) {
+  const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(opts.timeout || 20000) });
+  if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
+  return res;
+}
+const u511 = (path, params) =>
+  `https://api.511.org/transit/${path}?` + new URLSearchParams({ api_key: keyOf(BAY511_KEY) || "", ...params });
+
+// ---- handlers ----
+
+const gtfs = { data: null, at: 0, pending: null };
+const blockMemory = new Map(); // mmsi -> GTFS block, so docked boats keep the trip chain they were on
+
+const handlers = {
+  async schedule() {
+    // Keep the parsed feed for 6 h; build "today" from it on each call so midnight rolls over cleanly.
+    const fresh = gtfs.data && Date.now() - gtfs.at < 6 * 3600 * 1000;
+    if (!fresh) {
+      try {
+        gtfs.pending ||= (async () => {
+          const res = await get(u511("datafeeds", { operator_id: OPERATOR.value() }), { timeout: 45000 });
+          return L.loadGtfsZip(Buffer.from(await res.arrayBuffer()));
+        })();
+        gtfs.data = await gtfs.pending;
+        gtfs.at = Date.now();
+      } catch (err) {
+        console.error("gtfs", err);
+        if (!gtfs.data) throw err;
+      } finally {
+        gtfs.pending = null;
+      }
+    }
+    // Tomorrow too, so the board can lead with it once today's last boat has gone.
+    const tomorrow = L.buildSchedule(gtfs.data, new Date(Date.now() + 24 * 3600 * 1000));
+    return { ...L.buildSchedule(gtfs.data), tomorrow, feedFetchedAt: new Date(gtfs.at).toISOString() };
+  },
+
+  async live() {
+    return cached("live", 120, async () => {
+      const res = await get(u511("StopMonitoring", { agency: OPERATOR.value(), format: "json" }));
+      return { predictions: L.parseStopMonitoring(L.parseJson511(await res.text())) };
+    });
+  },
+
+  async alerts() {
+    return cached("alerts", 300, async () => {
+      const res = await get(u511("servicealerts", { agency: OPERATOR.value(), format: "json" }));
+      return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())) };
+    });
+  },
+
+  async marine() {
+    return cached("marine", 300, async () => {
+      const zones = MARINE_ZONES.value();
+      const res = await get(`https://api.weather.gov/alerts/active?zone=${encodeURIComponent(zones)}`, {
+        headers: { "User-Agent": CONTACT.value(), Accept: "application/geo+json" },
+      });
+      return { zones: zones.split(","), alerts: L.parseNwsAlerts(await res.json()) };
+    });
+  },
+
+  async vessels() {
+    const mt = keyOf(MARINETRAFFIC_KEY), ais = keyOf(AISSTREAM_KEY);
+    // Raw fixes are cached (MarineTraffic bills per call; AIS fixes come from Firestore);
+    // matching to trips runs on every request so estimates use the current minute.
+    const raw = await cached("vesselFixes", mt ? Number(VESSEL_TTL.value()) || 90 : 30, async () => {
+      const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
+      if (mt) return { provider: "MarineTraffic", vessels: await marineTraffic(mt, extra) };
+      if (ais) return { provider: "AISstream", ...(await storedAisFixes()) };
+      return { provider: null, vessels: [], note: "Set MARINETRAFFIC_KEY or AISSTREAM_KEY to show vessels." };
+    });
+    let sched = null;
+    try { sched = await handlers.schedule(); } catch (err) { console.error("vessels: schedule", err); }
+    const vessels = sched && gtfs.data
+      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory)
+      : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
+    return { ...raw, vessels, liveWithinMin: L.LIVE_MAX_AGE_MIN };
+  },
+};
+
+// MarineTraffic "Vessel Positions of a Static Fleet" (PS06). Add the GG ferries to a fleet in
+// your MarineTraffic account; the API key is tied to that fleet. Falls back to per-vessel PS07
+// calls when GG_MMSIS is set and the fleet call returns nothing.
+async function marineTraffic(key, extra) {
+  const base = "https://services.marinetraffic.com/api";
+  const res = await get(`${base}/exportvessels/v:8/${key}/timespan:20/msgtype:extended/protocol:jsono`);
+  let rows = await res.json();
+  if (rows && rows.errors) throw new Error(`MarineTraffic: ${JSON.stringify(rows.errors)}`);
+  let vessels = L.parseMarineTraffic(rows);
+  if (!vessels.length && extra.length) {
+    const each = await Promise.all(extra.map((m) =>
+      get(`${base}/exportvessel/v:5/${key}/timespan:20/mmsi:${m}/protocol:jsono`).then((r) => r.json()).catch(() => [])));
+    vessels = L.parseMarineTraffic(each.flat());
+  }
+  return vessels;
+}
+
+// AISstream.io is websocket-only and wants a long-lived connection, which an HTTP function
+// can't hold between requests. So the scheduled aisListener below stays connected for most of
+// every 5 minutes during service hours and saves each GG ferry's latest fix to Firestore;
+// /api/vessels just reads that document.
+const FIX_MAX_AGE_MIN = 45;
+async function storedAisFixes() {
+  const snap = await vesselDoc().get();
+  const d = snap.exists ? snap.data() : {};
+  const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
+  const vessels = Object.values(d.fixes || {}).filter((v) => Date.parse(v.time) >= cutoff);
+  return { vessels, listenerUpdatedAt: d.updatedAt || null };
+}
+
+const LISTEN_SECONDS = 280; // of each 5-minute slot; the function times out at 300
+function listenAis(key, state, extra, until) {
+  return new Promise((resolve) => {
+    const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
+    let finished = false, timer;
+    const done = (why) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; // close() can re-fire these synchronously
+      try { ws.close(); } catch {}
+      resolve(why);
+    };
+    timer = setTimeout(() => done("timeout"), Math.max(0, until - Date.now())); // includes the (sometimes 30 s+) handshake
+    ws.onopen = () => ws.send(JSON.stringify({
+      APIKey: key,
+      BoundingBoxes: [L.BAY_BOX],
+      FilterMessageTypes: ["PositionReport", "StandardClassBPositionReport", "ShipStaticData"],
+    }));
+    ws.onmessage = async (ev) => {
+      try {
+        const text = typeof ev.data === "string" ? ev.data : await ev.data.text();
+        const msg = JSON.parse(text);
+        if (msg.error) { console.error("aisstream", msg.error); return done("error"); }
+        state.heard++;
+        if (L.applyAisMessage(state, msg, extra)) state.dirty = true;
+      } catch (err) { console.error("aisstream message", err); }
+    };
+    ws.onerror = (e) => { console.error("aisstream", e && e.message); done("error"); };
+    ws.onclose = () => done("closed");
+  });
+}
+
+exports.aisListener = onSchedule(
+  {
+    schedule: "*/5 5-21 * * *", // 5:00 AM to 9:55 PM Pacific, when GG ferries run
+    timeZone: L.TZ,
+    region: "us-central1",
+    timeoutSeconds: 300,
+    memory: "256MiB",
+    cpu: "gcf_gen1", // ~1/6 vCPU: plenty for one websocket, and ~6x cheaper than the default 1 vCPU
+    maxInstances: 1,
+    retryCount: 0,
+    secrets: [AISSTREAM_KEY],
+  },
+  async () => {
+    const key = keyOf(AISSTREAM_KEY);
+    if (!key) return;
+    const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
+    const snap = await vesselDoc().get();
+    const prev = snap.exists ? snap.data() : {};
+    const state = { known: prev.known || {}, fixes: prev.fixes || {}, heard: 0, dirty: false };
+    const save = async () => {
+      const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
+      for (const [m, v] of Object.entries(state.fixes)) if (Date.parse(v.time) < cutoff) delete state.fixes[m];
+      await vesselDoc().set({ known: state.known, fixes: state.fixes, updatedAt: new Date().toISOString() });
+      state.dirty = false;
+    };
+    // Save every 20 s so the board sees fixes while we're still listening.
+    const flusher = setInterval(() => { if (state.dirty) save().catch((e) => console.error("save", e)); }, 20000);
+    const until = Date.now() + LISTEN_SECONDS * 1000;
+    let why;
+    try {
+      while (Date.now() < until - 20000) {
+        why = await listenAis(key, state, extra, until);
+        if (why === "timeout" || why === "error") break;
+        await new Promise((r) => setTimeout(r, 2000)); // server closed: reconnect
+      }
+    } finally {
+      clearInterval(flusher);
+      await save();
+    }
+    console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries`);
+  }
+);
+
+const TTL_HEADER = { schedule: 3600, live: 60, alerts: 180, marine: 180, vessels: 30 };
+
+exports.api = onRequest(
+  {
+    region: "us-central1",
+    maxInstances: 1, // single instance = one shared cache = predictable 511/MarineTraffic usage
+    timeoutSeconds: 60,
+    memory: "512MiB",
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
+  },
+  async (req, res) => {
+    const name = req.path.replace(/^\/(api\/)?/, "").replace(/\/$/, "");
+    const handler = handlers[name];
+    res.set("Access-Control-Allow-Origin", "*");
+    if (!handler) return res.status(404).json({ error: "unknown endpoint", endpoints: Object.keys(handlers) });
+    try {
+      const data = await handler();
+      res.set("Cache-Control", `public, max-age=30, s-maxage=${TTL_HEADER[name]}`);
+      res.json(data);
+    } catch (err) {
+      res.set("Cache-Control", "no-store");
+      res.status(502).json({ error: String(err.message || err) });
+    }
+  }
+);

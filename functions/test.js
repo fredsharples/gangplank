@@ -1,0 +1,209 @@
+// Run: npm test   (no network; synthetic data in each upstream API's format)
+const assert = require("node:assert/strict");
+const { zipSync, strToU8 } = require("fflate");
+const L = require("./lib");
+
+const now = new Date("2026-11-30T16:00:00Z"); // Mon 8:00 AM Pacific
+const csv = (rows) => rows.map((r) => r.join(",")).join("\r\n") + "\r\n";
+
+// ---- GTFS ----
+const zip = zipSync({
+  "﻿agency.txt": strToU8(""),
+  "routes.txt": strToU8(csv([["route_id", "route_short_name", "route_long_name", "route_color"], ["SAUS", "", "Sausalito", "C1272D"], ["LARK", "", "Larkspur", ""]])),
+  "stops.txt": strToU8(csv([["stop_id", "stop_name"], ["S1", "Sausalito Ferry Terminal"], ["F1", '"San Francisco Ferry Terminal, Gate E"'], ["L1", "Larkspur Ferry Terminal"]])),
+  "calendar.txt": strToU8(csv([["service_id", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "start_date", "end_date"], ["WK", 1, 1, 1, 1, 1, 0, 0, "20260101", "20271231"], ["WE", 0, 0, 0, 0, 0, 1, 1, "20260101", "20271231"]])),
+  "calendar_dates.txt": strToU8(csv([["service_id", "date", "exception_type"], ["WE", "20261126", "1"], ["WK", "20261126", "2"]])),
+  "trips.txt": strToU8(csv([["route_id", "service_id", "trip_id", "trip_headsign", "bikes_allowed"], ["SAUS", "WK", "t1", "San Francisco", "1"], ["SAUS", "WK", "t2", "Sausalito", "1"], ["SAUS", "WE", "t3", "San Francisco", ""], ["SAUS", "WK", "t0", "San Francisco", ""], ["LARK", "WK", "t9", "San Francisco", ""]])),
+  "stop_times.txt": strToU8(csv([["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"],
+    ["t1", "07:40:00", "07:40:00", "S1", 1], ["t1", "08:05:00", "08:05:00", "F1", 2],
+    ["t2", "08:30:00", "08:30:00", "F1", 1], ["t2", "08:55:00", "08:55:00", "S1", 2],
+    ["t0", "24:20:00", "24:20:00", "S1", 2], ["t0", "23:55:00", "23:55:00", "F1", 1],
+    ["t3", "10:00:00", "10:00:00", "S1", 1], ["t3", "10:25:00", "10:25:00", "F1", 2],
+    ["t9", "06:00:00", "06:00:00", "L1", 1], ["t9", "06:30:00", "06:30:00", "F1", 2]])),
+});
+const g = L.loadGtfsZip(zip);
+const sched = L.buildSchedule(g, now);
+assert.equal(sched.serviceDate, "20261130");
+const saus = sched.routes.find((r) => r.name === "Sausalito");
+assert.equal(saus.color, "#C1272D");
+const fromSaus = saus.directions.find((d) => d.from.startsWith("Sausalito"));
+assert.deepEqual(fromSaus.trips.map((t) => t.tripId), ["t1"]);
+assert.equal(fromSaus.trips[0].dep, 460);
+assert.equal(fromSaus.trips[0].bikes, true);
+const fromSF = saus.directions.find((d) => d.from === "San Francisco Ferry Terminal"); // ", Gate E" stripped
+assert.deepEqual(fromSF.trips.map((t) => [t.tripId, t.dep, t.arr]), [["t2", 510, 535], ["t0", 1435, 1460]]); // sorted by stop_sequence, past-midnight kept
+assert.ok(!saus.directions.some((d) => d.trips.some((t) => t.tripId === "t3")), "weekend trip excluded on Monday");
+// Thanksgiving swap via calendar_dates
+const thx = L.buildSchedule(g, new Date("2026-11-26T18:00:00Z"));
+const thxTrips = thx.routes.find((r) => r.name === "Sausalito").directions.flatMap((d) => d.trips.map((t) => t.tripId));
+assert.deepEqual(thxTrips, ["t3"]);
+
+// Real GF shape: SF departures split across gate stop_ids, one direction_id; "No Service to" suffix.
+const gf = L.buildSchedule({
+  routes: [{ route_id: "SSSF", route_long_name: "Sausalito - San Francisco Ferry" }],
+  stops: [{ stop_id: "43003", stop_name: "Sausalito" }, { stop_id: "43008", stop_name: "San Francisco-Gate B" },
+    { stop_id: "43000", stop_name: "San Francisco-Gate C" }, { stop_id: "43007", stop_name: "Tiburon-No Service to Angel Island" }],
+  calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+  trips: [["a", "1"], ["b", "1"], ["c", "1"], ["d", "0"]].map(([trip_id, direction_id]) => ({ route_id: "SSSF", service_id: "WK", trip_id, direction_id })),
+  stopTimes: [["a", "43008", "09:00:00"], ["b", "43008", "11:00:00"], ["c", "43000", "07:00:00"], ["d", "43003", "08:00:00"]]
+    .flatMap(([trip_id, stop_id, t]) => [{ trip_id, stop_id, departure_time: t, stop_sequence: "1" },
+      { trip_id, stop_id: stop_id === "43003" ? "43000" : "43003", arrival_time: t.replace(/:00:00/, ":30:00"), stop_sequence: "2" }]),
+}, now).routes[0];
+assert.deepEqual(gf.directions.map((d) => [d.from, d.to, d.trips.length]), [["San Francisco", "Sausalito", 3], ["Sausalito", "San Francisco", 1]]);
+assert.equal(gf.directions[0].fromStop, "43008"); // most common gate
+assert.deepEqual(gf.directions[0].trips.map((t) => [t.tripId, t.fromStop, t.gate]), [["c", "43000", "C"], ["a", "43008", "B"], ["b", "43008", "B"]]);
+assert.equal(L.terminalName("Tiburon-No Service to Angel Island"), "Tiburon");
+
+// ---- 511 StopMonitoring (BOM + single delivery object) ----
+const sm = L.parseJson511("﻿" + JSON.stringify({ ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: [
+  { MonitoredVehicleJourney: { LineRef: "SAUS", DestinationName: "San Francisco", VehicleRef: "DEL NORTE",
+    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "t1" },
+    MonitoredCall: { StopPointRef: "S1", StopPointName: "Sausalito", AimedDepartureTime: "2026-11-30T15:40:00Z", ExpectedDepartureTime: "2026-11-30T15:44:00Z" } } },
+] } } }));
+const preds = L.parseStopMonitoring(sm);
+assert.equal(preds.length, 1);
+assert.equal(preds[0].tripId, "t1");
+assert.equal(preds[0].expectedDep, "2026-11-30T15:44:00Z");
+
+// ---- 511 service alerts (PascalCase GTFS-RT JSON) ----
+const alerts = L.parseServiceAlerts({ Header: {}, Entities: [
+  { Id: "a1", Alert: { ActivePeriods: [{ Start: 1764000000, End: 1999999999 }], InformedEntities: [{ AgencyId: "GF", RouteId: "SAUS" }],
+    HeaderText: { Translations: [{ Text: "Sausalito 9:50 cancelled", Language: "en" }] },
+    DescriptionText: { Translations: [{ Text: "Due to crew shortage.", Language: "en" }] } } },
+  { Id: "old", Alert: { ActivePeriods: [{ Start: 1, End: 2 }], HeaderText: { Translations: [{ Text: "expired" }] } } },
+] }, now.getTime());
+assert.deepEqual(alerts.map((a) => a.header), ["Sausalito 9:50 cancelled"]);
+assert.equal(alerts[0].informed[0].route, "SAUS");
+// lowercase variant
+assert.equal(L.parseServiceAlerts({ entity: [{ id: "x", alert: { header_text: { translation: [{ text: "Hi" }] } } }] })[0].header, "Hi");
+
+// ---- NWS ----
+const nws = L.parseNwsAlerts({ features: [{ properties: { id: "n1", event: "Small Craft Advisory", headline: "SCA until 9 PM", areaDesc: "SF Bay north of the Bay Bridge" } }, { properties: { event: "Gale Warning" } }] });
+assert.equal(nws[0].smallCraft, true);
+assert.equal(nws[1].smallCraft, false);
+
+// ---- MarineTraffic ----
+const mt = L.parseMarineTraffic([{ MMSI: "366771550", SHIPNAME: "NAPA", LAT: "37.85", LON: "-122.47", SPEED: "245", COURSE: "120", HEADING: "511", STATUS: "0", TIMESTAMP: "2026-11-30T15:59:00" }]);
+assert.equal(mt[0].sog, 24.5);
+assert.equal(mt[0].heading, null);
+assert.equal(mt[0].time, "2026-11-30T15:59:00.000Z");
+
+// ---- AISstream ----
+const ais = L.parseAisMessage({ MessageType: "PositionReport", MetaData: { MMSI: 366771550, ShipName: "NAPA                ", latitude: 37.85, longitude: -122.47, time_utc: "2026-11-30 15:59:12.318353706 +0000 UTC" },
+  Message: { PositionReport: { Sog: 23.1, Cog: 118, TrueHeading: 120, NavigationalStatus: 0, Latitude: 37.85, Longitude: -122.47 } } });
+assert.equal(ais.name, "NAPA");
+assert.equal(ais.time, "2026-11-30T15:59:12.318Z");
+assert.ok(L.isGgVessel("M/V Del Norte", 1));
+assert.ok(L.isGgVessel("MS SAN FRANCISCO", 1));
+assert.ok(!L.isGgVessel("ALCATRAZ FLYER", 1));
+assert.ok(L.isGgVessel("WHATEVER", 42, ["42"]));
+assert.ok(L.inBox(37.8565, -122.4784) && L.inBox(37.7955, -122.3925) && !L.inBox(37.7, -122.4));
+
+// applyAisMessage: learns MMSI from a named fix or ShipStaticData, then accepts nameless fixes.
+const st = { known: {}, fixes: {} };
+const pos = (mmsi, name, lat) => ({ MessageType: "PositionReport", MetaData: { MMSI: mmsi, ShipName: name, latitude: lat, longitude: -122.47, time_utc: "2026-11-30 15:59:12 +0000 UTC" },
+  Message: { PositionReport: { Sog: 10, Cog: 90, TrueHeading: 511, Latitude: lat, Longitude: -122.47 } } });
+assert.equal(L.applyAisMessage(st, pos(111, "", 37.85)), false, "unknown nameless vessel ignored");
+assert.equal(L.applyAisMessage(st, pos(222, "SAN FRANCISCO BELLE", 37.85)), false);
+assert.equal(L.applyAisMessage(st, pos(111, "SONOMA   ", 37.85)), true);
+assert.equal(L.applyAisMessage(st, pos(111, "", 37.86)), true);
+assert.equal(st.fixes["111"].name, "SONOMA");
+assert.equal(st.fixes["111"].lat, 37.86);
+L.applyAisMessage(st, { MessageType: "ShipStaticData", MetaData: { MMSI: 333, ShipName: "" }, Message: { ShipStaticData: { Name: "MARIN               " } } });
+assert.equal(st.known["333"], "MARIN");
+assert.equal(L.applyAisMessage(st, pos(333, "", 37.8)), true);
+assert.equal(L.applyAisMessage(st, pos(444, "", 37.8), ["444"]), true, "pinned MMSI");
+assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
+
+// ---- trackVessels: straight shape S(37.80,-122.40) -> N(37.90,-122.40), ~11 km, 30 min, block B ----
+{
+  const g2 = {
+    stops: [{ stop_id: "S", stop_name: "San Francisco-Gate B", stop_lat: "37.80", stop_lon: "-122.40" }, { stop_id: "N", stop_name: "Sausalito", stop_lat: "37.90", stop_lon: "-122.40" }],
+    routes: [{ route_id: "R" }], calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [["t1", "0", "up"], ["t2", "1", "down"], ["t3", "0", "up"]].map(([trip_id, direction_id, shape_id]) => ({ route_id: "R", service_id: "WK", trip_id, direction_id, shape_id, block_id: "B" })),
+    stopTimes: [["t1", "S", "N", "08:00", "08:30"], ["t2", "N", "S", "08:40", "09:10"], ["t3", "S", "N", "09:20", "09:50"]]
+      .flatMap(([trip_id, a, b, d, e]) => [{ trip_id, stop_id: a, departure_time: d + ":00", stop_sequence: "1" }, { trip_id, stop_id: b, arrival_time: e + ":00", stop_sequence: "2" }]),
+    shapes: [["up", 37.80, 1], ["up", 37.85, 2], ["up", 37.90, 3], ["down", 37.90, 1], ["down", 37.85, 2], ["down", 37.80, 3]]
+      .map(([shape_id, lat, seq]) => ({ shape_id, shape_pt_lat: String(lat), shape_pt_lon: "-122.40", shape_pt_sequence: String(seq) })),
+  };
+  const at = new Date("2026-11-30T16:25:00Z"); // 8:25 AM: t1 should be 5/6 of the way, ~1.8 km out
+  const s2 = L.buildSchedule(g2, at);
+  const fix = (o) => ({ mmsi: "1", name: "MARIN", lon: -122.40, time: at.toISOString(), ...o });
+  // Late: only halfway (5.5 km out) at 20 kn -> 5.5/(20*1.852/60)=8.9 min + 2 -> 8:36, 6 min late.
+  const [late] = L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0 })], at);
+  assert.equal(late.state, "underway");
+  assert.equal(late.trip.tripId, "t1");
+  assert.equal(late.trip.eta, 8 * 60 + 36);
+  assert.equal(late.trip.arrDelay, 6);
+  assert.equal(late.next.tripId, "t2"); // same block
+  assert.equal(late.next.estDep, 8 * 60 + 41); // eta + 5 min turnaround beats the 8:40 slot
+  assert.equal(late.next.depDelay, 1);
+  // Heading the wrong way for t1 -> not matched to t1 (t2 hasn't started; nothing else fits).
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 180 })], at)[0].trip, null);
+  // Docked at Sausalito -> next departure from there; stale fixes dropped.
+  const memory = new Map();
+  const out = L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0 }), fix({ mmsi: "2", lat: 37.85, sog: 20, time: new Date(at - 11 * 60000).toISOString() })], at, memory);
+  assert.equal(out.length, 1, "fix older than 10 min dropped");
+  assert.equal(out[0].state, "docked");
+  assert.equal(out[0].nearest.terminal, "Sausalito");
+  assert.equal(out[0].next.tripId, "t2");
+  assert.equal(out[0].next.depDelay, 0);
+  assert.equal(memory.get("1"), "B");
+  // Still tied up 3 min after departure time -> departing late.
+  const later = new Date("2026-11-30T16:43:00Z");
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0, time: later.toISOString() })], later)[0].next.depDelay, 4);
+  // Two northbound runs both past arrival (9:35 and 9:50) and a boat still short of Sausalito at
+  // 9:55: it's finishing the later run, not the earlier one very late.
+  const g2b = { ...g2, trips: [...g2.trips, { route_id: "R", service_id: "WK", trip_id: "tx", direction_id: "0", shape_id: "up", block_id: "C" }],
+    stopTimes: [...g2.stopTimes, { trip_id: "tx", stop_id: "S", departure_time: "09:05:00", stop_sequence: "1" }, { trip_id: "tx", stop_id: "N", arrival_time: "09:35:00", stop_sequence: "2" }] };
+  const at2 = new Date("2026-11-30T17:55:00Z");
+  const [fin] = L.trackVessels(g2b, L.buildSchedule(g2b, at2), [fix({ lat: 37.89, sog: 20, cog: 0, time: at2.toISOString() })], at2);
+  assert.equal(fin.trip.tripId, "t3");
+}
+
+// ---- multi-stop ("Triangle") trips fold into the routes they serve; per-stop ETAs ----
+{
+  // Terminals on a line north of SF: SF 37.80, Tiburon 37.85, Angel Island 37.90 (all lon -122.40).
+  const stop = (id, name, lat) => ({ stop_id: id, stop_name: name, stop_lat: String(lat), stop_lon: "-122.40" });
+  const g3 = {
+    stops: [stop("S", "San Francisco-Gate B", 37.80), stop("T", "Tiburon", 37.85), stop("A", "Angel Island", 37.90)],
+    routes: [{ route_id: "TBSF" }, { route_id: "TRIA" }],
+    calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [
+      { route_id: "TBSF", service_id: "WK", trip_id: "d1", direction_id: "0", shape_id: "st", block_id: "X" },
+      { route_id: "TBSF", service_id: "WK", trip_id: "d2", direction_id: "1", shape_id: "ts", block_id: "X" },
+      { route_id: "TRIA", service_id: "WK", trip_id: "loop", direction_id: "0", shape_id: "loop", block_id: "Y" },
+    ],
+    stopTimes: [
+      ["d1", "S", "07:00", "07:00", 1], ["d1", "T", "07:20", "07:20", 2], ["d2", "T", "07:30", "07:30", 1], ["d2", "S", "07:50", "07:50", 2],
+      ["loop", "S", "08:00", "08:00", 1], ["loop", "T", "08:20", "08:25", 2], ["loop", "A", "08:40", "08:45", 3], ["loop", "S", "09:20", "09:20", 4],
+    ].map(([trip_id, stop_id, a, d, seq]) => ({ trip_id, stop_id, arrival_time: a + ":00", departure_time: d + ":00", stop_sequence: String(seq) })),
+    shapes: [
+      ["st", [37.80, 37.85]], ["ts", [37.85, 37.80]],
+      ["loop", [37.80, 37.85, 37.90, 37.85, 37.80]], // out to Angel Island and straight back
+    ].flatMap(([shape_id, lats]) => lats.map((lat, i) => ({ shape_id, shape_pt_lat: String(lat), shape_pt_lon: i === 3 ? "-122.401" : "-122.40", shape_pt_sequence: String(i + 1) }))),
+  };
+  const at = new Date("2026-11-30T16:10:00Z"); // 8:10 AM
+  const s3 = L.buildSchedule(g3, at);
+  assert.deepEqual(s3.routes.map((r) => r.id), ["TBSF"], "TRIA folds away");
+  const out = s3.routes[0].directions.find((d) => d.from === "San Francisco");
+  const back = s3.routes[0].directions.find((d) => d.from === "Tiburon");
+  const outLoop = out.trips.find((t) => t.tripId === "loop"), backLoop = back.trips.find((t) => t.tripId === "loop");
+  assert.deepEqual([outLoop.dep, outLoop.arr, outLoop.board, outLoop.alight, outLoop.continues], [480, 500, 0, 1, ["Angel Island", "San Francisco"]]);
+  assert.deepEqual([backLoop.dep, backLoop.arr, backLoop.stops], [505, 560, ["Tiburon", "Angel Island", "San Francisco"]], "Tiburon -> SF via Angel Island, timed at Tiburon");
+  // Boat halfway SF -> Tiburon at 8:10, 20 kn: 2.76 km = 4.5 min + 2 docking -> Tiburon 8:16; waits to 8:25.
+  const [v] = L.trackVessels(g3, s3, [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 20, cog: 0, time: at.toISOString() }], at);
+  assert.equal(v.trip.tripId, "loop");
+  const [sf, tib, ai, sf2] = v.trip.stopEtas;
+  assert.ok(sf.passed && !tib.passed && !ai.passed && !sf2.passed);
+  assert.equal(tib.eta, 8 * 60 + 16);
+  assert.ok(ai.eta >= 8 * 60 + 25 + 5 && ai.eta <= 8 * 60 + 45, `Angel Island eta after leaving Tiburon at 8:25: ${ai.eta}`);
+  assert.ok(sf2.eta > ai.eta && v.trip.eta === sf2.eta);
+  assert.ok(Math.abs(tib.km - 2.76) < 0.1, `km to Tiburon ${tib.km}`);
+}
+
+// ---- index.js loads and routes 404 ----
+const fn = require("./index");
+assert.equal(typeof fn.api, "function");
+
+console.log("all tests passed");

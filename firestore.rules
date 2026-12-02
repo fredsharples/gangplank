@@ -1,0 +1,7 @@
+rules_version = '2';
+// Only the Cloud Functions (Admin SDK, which bypasses rules) touch Firestore. Browsers get nothing.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} { allow read, write: if false; }
+  }
+}

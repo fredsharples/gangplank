@@ -1,0 +1,535 @@
+// Pure data logic for the GG Ferry board. No Firebase imports here so it can be unit-tested.
+const { unzipSync, strFromU8 } = require("fflate");
+
+const TZ = "America/Los_Angeles";
+
+// ---------- small helpers ----------
+
+// 511 responses start with a UTF-8 byte-order mark, which breaks JSON.parse.
+function parseJson511(text) {
+  return JSON.parse(String(text).replace(/^﻿/, ""));
+}
+
+// Case-insensitive property lookup (511 mixes PascalCase/camelCase/snake_case).
+function pick(obj, ...names) {
+  if (!obj || typeof obj !== "object") return undefined;
+  const keys = Object.keys(obj);
+  for (const n of names) {
+    const want = n.toLowerCase().replace(/_/g, "");
+    const k = keys.find((k) => k.toLowerCase().replace(/_/g, "") === want);
+    if (k !== undefined && obj[k] !== undefined && obj[k] !== null) return obj[k];
+  }
+  return undefined;
+}
+const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
+
+// Text from a GTFS-RT TranslatedString in any casing; prefers English.
+function translated(ts) {
+  if (!ts) return "";
+  if (typeof ts === "string") return ts;
+  const list = arr(pick(ts, "Translations", "translation"));
+  const en = list.find((t) => /^en/i.test(pick(t, "Language") || "")) || list[0];
+  return en ? String(pick(en, "Text") || "") : "";
+}
+
+// Today's date parts in Pacific time.
+function pacificNow(now = new Date()) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
+      weekday: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(now).map((x) => [x.type, x.value])
+  );
+  return {
+    ymd: `${p.year}${p.month}${p.day}`,
+    weekday: p.weekday.toLowerCase(),
+    minutes: Number(p.hour) * 60 + Number(p.minute),
+  };
+}
+
+// ---------- GTFS (static schedule) ----------
+
+function parseCsv(text) {
+  text = text.replace(/^﻿/, "");
+  const rows = [];
+  let row = [], field = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  const head = (rows.shift() || []).map((h) => h.trim());
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+// "25:10:00" -> 1510 minutes after service-day midnight.
+const gtfsMinutes = (t) => {
+  const [h, m] = String(t).split(":").map(Number);
+  return Number.isFinite(h) ? h * 60 + (m || 0) : null;
+};
+
+function loadGtfsZip(buf) {
+  const files = unzipSync(new Uint8Array(buf));
+  const get = (name) => {
+    const key = Object.keys(files).find((k) => k.split("/").pop() === name);
+    return key ? parseCsv(strFromU8(files[key])) : [];
+  };
+  return {
+    agency: get("agency.txt"), routes: get("routes.txt"), trips: get("trips.txt"),
+    stops: get("stops.txt"), stopTimes: get("stop_times.txt"),
+    calendar: get("calendar.txt"), calendarDates: get("calendar_dates.txt"),
+    directions: get("directions.txt"), // GTFS+ extension 511 includes: direction names per route
+    shapes: get("shapes.txt"),
+  };
+}
+
+// 511's GF stop names carry gate and service notes: "San Francisco-Gate B",
+// "Tiburon-No Service to Angel Island". Strip them to the terminal name.
+const terminalName = (n) => String(n).replace(/\s*[-,]\s*(Gate\s+\w+|No Service\b.*)$/i, "").trim();
+
+function activeServices(g, ymd, weekday) {
+  const on = new Set();
+  for (const c of g.calendar) {
+    if (c[weekday] === "1" && c.start_date <= ymd && ymd <= c.end_date) on.add(c.service_id);
+  }
+  for (const d of g.calendarDates) {
+    if (d.date !== ymd) continue;
+    if (d.exception_type === "1") on.add(d.service_id);
+    if (d.exception_type === "2") on.delete(d.service_id);
+  }
+  return on;
+}
+
+// Each GTFS shape as a light [lat, lon] path for the page's map: points at least ~150 m apart.
+const pathCache = new WeakMap();
+function shapePaths(g) {
+  if (pathCache.has(g)) return pathCache.get(g);
+  const by = {};
+  for (const p of g.shapes || []) (by[p.shape_id] ||= []).push(p);
+  const out = {};
+  for (const [id, pts] of Object.entries(by)) {
+    pts.sort((a, b) => Number(a.shape_pt_sequence) - Number(b.shape_pt_sequence));
+    const ll = pts.map((p) => [Math.round(Number(p.shape_pt_lat) * 1e5) / 1e5, Math.round(Number(p.shape_pt_lon) * 1e5) / 1e5]);
+    const keep = [ll[0]];
+    for (let i = 1; i < ll.length; i++) {
+      const a = keep[keep.length - 1], b = ll[i];
+      if (i === ll.length - 1 || Math.hypot((b[0] - a[0]) * 110.57, (b[1] - a[1]) * 87.9) >= 0.15) keep.push(b);
+    }
+    out[id] = keep;
+  }
+  pathCache.set(g, out);
+  return out;
+}
+
+// Builds today's departures for every route, grouped by route + direction.
+function buildSchedule(g, now = new Date()) {
+  const { ymd, weekday } = pacificNow(now);
+  const services = activeServices(g, ymd, weekday);
+  const stopName = Object.fromEntries(g.stops.map((s) => [s.stop_id, s.stop_name]));
+  const byTrip = new Map();
+  for (const st of g.stopTimes) {
+    if (!byTrip.has(st.trip_id)) byTrip.set(st.trip_id, []);
+    byTrip.get(st.trip_id).push(st);
+  }
+  const routes = g.routes.map((r) => ({
+    id: r.route_id,
+    name: r.route_long_name || r.route_short_name || r.route_id,
+    short: r.route_short_name || "",
+    color: r.route_color ? `#${r.route_color}` : null,
+    directions: {},
+  }));
+  const routeById = Object.fromEntries(routes.map((r) => [r.id, r]));
+  const gateOf = (stopId) => { const m = /\bGate\s+(\w+)/i.exec(stopName[stopId] || ""); return m ? m[1] : null; };
+  const multi = []; // trips calling at 3+ terminals; folded into the routes they serve below
+
+  for (const t of g.trips) {
+    if (!services.has(t.service_id)) continue;
+    const route = routeById[t.route_id];
+    const sts = (byTrip.get(t.trip_id) || []).sort((a, b) => Number(a.stop_sequence) - Number(b.stop_sequence));
+    if (!route || sts.length < 2) continue;
+    const names = sts.map((s) => terminalName(stopName[s.stop_id] || s.stop_id));
+    const times = sts.map((s) => [gtfsMinutes(s.arrival_time || s.departure_time), gtfsMinutes(s.departure_time || s.arrival_time)]);
+    const base = {
+      tripId: t.trip_id,
+      block: t.block_id || null, // one boat runs every trip in a block, in order
+      shape: t.shape_id || null,
+      bikes: t.bikes_allowed === "1" ? true : t.bikes_allowed === "2" ? false : null,
+    };
+    if (sts.length > 2) { multi.push({ sts, names, times, base }); continue; }
+    const first = sts[0], last = sts[sts.length - 1];
+    const rawFrom = stopName[first.stop_id] || first.stop_id;
+    const from = terminalName(rawFrom);
+    const to = terminalName(stopName[last.stop_id] || last.stop_id);
+    // Group by GTFS direction_id: GF departs SF from several gates (separate stop_ids), which
+    // would otherwise split one direction into "Gate B → X" and "Gate C → X".
+    const key = t.direction_id !== undefined && t.direction_id !== "" ? `dir${t.direction_id}` : `${from} → ${to}`;
+    const d = (route.directions[key] ||= { trips: [], _from: {}, _to: {} });
+    d._from[`${from}\n${first.stop_id}`] = (d._from[`${from}\n${first.stop_id}`] || 0) + 1;
+    d._to[`${to}\n${last.stop_id}`] = (d._to[`${to}\n${last.stop_id}`] || 0) + 1;
+    const gate = /\bGate\s+(\w+)/i.exec(rawFrom);
+    d.trips.push({
+      ...base,
+      headsign: t.trip_headsign || to,
+      fromStop: first.stop_id,
+      gate: gate ? gate[1] : null,
+      dep: times[0][1],
+      arr: times[times.length - 1][0],
+      stops: names,
+      board: 0, alight: names.length - 1, // indexes into the full trip's stops
+    });
+  }
+  // Label each direction by its most common origin/destination terminal.
+  const mode = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0].split("\n");
+  for (const r of routes) {
+    for (const [k, d] of Object.entries(r.directions)) {
+      const [from, fromStop] = mode(d._from);
+      const [to, toStop] = mode(d._to);
+      d.trips.sort((a, b) => a.dep - b.dep);
+      // The direction's usual track (its most common shape), for drawing the route on the map.
+      const shapeUse = {};
+      for (const t of d.trips) if (t.shape) shapeUse[t.shape] = (shapeUse[t.shape] || 0) + 1;
+      const top = Object.entries(shapeUse).sort((a, b) => b[1] - a[1])[0];
+      const path = top ? shapePaths(g)[top[0]] || null : null;
+      r.directions[k] = { id: k, from, to, fromStop, toStop, path, trips: d.trips };
+    }
+  }
+  // Multi-stop trips (511 files GF's under a "Triangle Ferry" route riders don't know) go on every
+  // route whose two terminals they connect, timed at the rider's stop: e.g. SF 7:15 PM -> Sausalito
+  // 7:50 -> Tiburon 8:05 is both a Sausalito boat and a Tiburon boat. A route left with no trips of
+  // its own then drops out.
+  const routeForPair = {};
+  for (const r of routes) for (const d of Object.values(r.directions)) if (d.from !== d.to) routeForPair[[d.from, d.to].sort().join("|")] ||= r;
+  for (const { sts, names, times, base } of multi) {
+    const full = { stops: names, times, gate: gateOf(sts[0].stop_id) };
+    for (let i = 0; i < names.length - 1; i++) for (let j = i + 1; j < names.length; j++) {
+      const r = names[i] !== names[j] && routeForPair[[names[i], names[j]].sort().join("|")];
+      if (!r) continue;
+      let d = Object.values(r.directions).find((x) => x.from === names[i] && x.to === names[j]);
+      if (!d) {
+        const k = `${names[i]} → ${names[j]}`;
+        d = r.directions[k] = { id: k, from: names[i], to: names[j], fromStop: sts[i].stop_id, toStop: sts[j].stop_id, path: null, trips: [] };
+      }
+      d.trips.push({ ...base, headsign: names[names.length - 1], fromStop: sts[i].stop_id, gate: gateOf(sts[i].stop_id),
+        dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1), board: i, alight: j, full });
+    }
+  }
+  for (const r of routes) for (const d of Object.values(r.directions)) d.trips.sort((a, b) => a.dep - b.dep);
+  return {
+    serviceDate: ymd,
+    routes: routes
+      .filter((r) => Object.keys(r.directions).length)
+      .map((r) => ({ ...r, directions: Object.values(r.directions) })),
+  };
+}
+
+// ---------- 511 real-time ----------
+
+// StopMonitoring (SIRI JSON) -> { tripId: { stopId: {aimed, expected} } } plus a flat list.
+function parseStopMonitoring(json) {
+  const sd = pick(json, "ServiceDelivery") || json;
+  const deliveries = arr(pick(sd, "StopMonitoringDelivery"));
+  const out = [];
+  for (const d of deliveries) {
+    for (const v of arr(pick(d, "MonitoredStopVisit"))) {
+      const j = pick(v, "MonitoredVehicleJourney") || {};
+      const call = pick(j, "MonitoredCall") || {};
+      const fvj = pick(j, "FramedVehicleJourneyRef") || {};
+      out.push({
+        tripId: String(pick(fvj, "DatedVehicleJourneyRef") || ""),
+        line: String(pick(j, "LineRef") || ""),
+        stopId: String(pick(call, "StopPointRef") || ""),
+        stopName: String(pick(call, "StopPointName") || ""),
+        destination: String(pick(j, "DestinationName") || ""),
+        vehicle: String(pick(j, "VehicleRef") || ""),
+        aimedDep: pick(call, "AimedDepartureTime") || pick(call, "AimedArrivalTime") || null,
+        expectedDep: pick(call, "ExpectedDepartureTime") || pick(call, "ExpectedArrivalTime") || null,
+      });
+    }
+  }
+  return out.filter((x) => x.tripId);
+}
+
+// 511 servicealerts (GTFS-RT as JSON) -> simple alert list.
+function parseServiceAlerts(json, now = Date.now()) {
+  const entities = arr(pick(json, "Entities", "entity"));
+  const nowS = now / 1000;
+  return entities
+    .map((e) => {
+      const a = pick(e, "Alert") || {};
+      const periods = arr(pick(a, "ActivePeriods", "active_period")).map((p) => ({
+        start: Number(pick(p, "Start")) || null,
+        end: Number(pick(p, "End")) || null,
+      }));
+      const informed = arr(pick(a, "InformedEntities", "informed_entity")).map((i) => ({
+        agency: pick(i, "AgencyId") || null,
+        route: pick(i, "RouteId") || null,
+        stop: pick(i, "StopId") || null,
+      }));
+      return {
+        id: String(pick(e, "Id") || ""),
+        header: translated(pick(a, "HeaderText")).trim(),
+        description: translated(pick(a, "DescriptionText")).trim(),
+        url: translated(pick(a, "Url")).trim() || null,
+        effect: pick(a, "Effect") || null,
+        periods, informed,
+      };
+    })
+    .filter((a) => a.header || a.description)
+    .filter((a) => !a.periods.length || a.periods.some((p) => (!p.start || p.start <= nowS) && (!p.end || p.end >= nowS)));
+}
+
+// ---------- NWS marine ----------
+
+function parseNwsAlerts(geojson) {
+  return arr(geojson && geojson.features).map((f) => {
+    const p = f.properties || {};
+    return {
+      id: p.id, event: p.event, severity: p.severity, headline: p.headline,
+      description: p.description, instruction: p.instruction,
+      areas: p.areaDesc, onset: p.onset || p.effective, ends: p.ends || p.expires,
+      smallCraft: /small craft/i.test(p.event || ""),
+    };
+  });
+}
+
+// ---------- vessels ----------
+
+const GG_FLEET = ["DEL NORTE", "MENDOCINO", "NAPA", "GOLDEN GATE", "MARIN", "SONOMA", "SAN FRANCISCO", "LIWA"];
+// Central Bay box covering Larkspur, Sausalito and the SF Ferry Building.
+const BAY_BOX = [[37.775, -122.53], [37.965, -122.38]];
+
+const normName = (s) => String(s || "").replace(/^(M\/?V|M\/?S|MV|MS)\s+/i, "").replace(/\s+/g, " ").trim().toUpperCase();
+
+function isGgVessel(name, mmsi, extraMmsis = []) {
+  if (extraMmsis.includes(String(mmsi))) return true;
+  return GG_FLEET.includes(normName(name));
+}
+
+function inBox(lat, lon, box = BAY_BOX) {
+  return lat >= box[0][0] && lat <= box[1][0] && lon >= box[0][1] && lon <= box[1][1];
+}
+
+// MarineTraffic exportvessels/exportvessel (protocol:jsono) rows -> common shape.
+// MarineTraffic reports SPEED in tenths of a knot.
+function parseMarineTraffic(rows) {
+  return arr(rows).map((r) => ({
+    mmsi: String(pick(r, "MMSI") || ""),
+    name: normName(pick(r, "SHIPNAME")),
+    lat: Number(pick(r, "LAT")), lon: Number(pick(r, "LON")),
+    sog: pick(r, "SPEED") != null ? Number(pick(r, "SPEED")) / 10 : null,
+    cog: pick(r, "COURSE") != null ? Number(pick(r, "COURSE")) : null,
+    heading: [null, undefined, 511, "511"].includes(pick(r, "HEADING")) ? null : Number(pick(r, "HEADING")),
+    status: pick(r, "STATUS") ?? null,
+    time: pick(r, "TIMESTAMP") ? new Date(String(pick(r, "TIMESTAMP")).replace(" ", "T") + (String(pick(r, "TIMESTAMP")).endsWith("Z") ? "" : "Z")).toISOString() : null,
+    source: "MarineTraffic",
+  })).filter((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon));
+}
+
+// One AISstream.io websocket message -> common shape (or null).
+function parseAisMessage(msg) {
+  const meta = msg && msg.MetaData;
+  const body = msg && msg.Message && (msg.Message.PositionReport || msg.Message.StandardClassBPositionReport);
+  if (!meta || !body) return null;
+  const heading = body.TrueHeading;
+  return {
+    mmsi: String(meta.MMSI),
+    name: normName(meta.ShipName),
+    lat: Number(body.Latitude ?? meta.latitude), lon: Number(body.Longitude ?? meta.longitude),
+    sog: body.Sog ?? null, cog: body.Cog ?? null,
+    heading: heading == null || heading === 511 ? null : heading,
+    status: body.NavigationalStatus ?? null,
+    time: meta.time_utc ? new Date(String(meta.time_utc).replace(/ \+0000 UTC$/, "Z").replace(" ", "T").replace(/(\.\d{3})\d*/, "$1")).toISOString() : new Date().toISOString(),
+    source: "AISstream",
+  };
+}
+
+// Folds one AISstream message into state = { known: {mmsi: name}, fixes: {mmsi: fix} }.
+// Many position messages arrive with an empty ShipName, so once an MMSI has been seen with a
+// GG ferry name (in a position or ShipStaticData message) its nameless fixes count too.
+// Returns true when a GG fix was recorded.
+function applyAisMessage(state, msg, extra = []) {
+  const meta = msg && msg.MetaData;
+  const stat = msg && msg.Message && msg.Message.ShipStaticData;
+  if (meta && stat) {
+    const mmsi = String(meta.MMSI), name = normName(stat.Name || meta.ShipName);
+    if (isGgVessel(name, mmsi, extra)) state.known[mmsi] = name;
+    return false;
+  }
+  const v = parseAisMessage(msg);
+  if (!v) return false;
+  if (v.name && isGgVessel(v.name, v.mmsi, extra)) state.known[v.mmsi] = v.name;
+  if (!(v.mmsi in state.known) && !extra.includes(v.mmsi)) return false;
+  v.name ||= state.known[v.mmsi] || "";
+  state.fixes[v.mmsi] = v;
+  return true;
+}
+
+// ---------- live vessels against the schedule ----------
+// Matches each live boat to the trip it is running (by its position on the trip's GTFS shape and
+// its course), estimates arrival from distance left along the shape and its speed, then follows
+// the GTFS block to the boat's next departure. 511 publishes no GF real-time, so this is the
+// only lateness signal there is.
+const LIVE_MAX_AGE_MIN = 10; // older fixes are dropped: the board shows live boats only
+const DOCKING_MIN = 2;       // slowing down and tying up after the last cruising-speed stretch
+const TURNAROUND_MIN = 5;    // minimum time at the dock between arrival and the next departure
+const LAT0 = 37.85;
+const toXY = (lat, lon) => [lon * Math.cos(LAT0 * Math.PI / 180) * 111.32, lat * 110.57]; // km
+const angleOff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+const shapeCache = new WeakMap();
+function shapeLines(g) {
+  if (shapeCache.has(g)) return shapeCache.get(g);
+  const by = {};
+  for (const p of g.shapes || []) (by[p.shape_id] ||= []).push(p);
+  const lines = {};
+  for (const [id, pts] of Object.entries(by)) {
+    pts.sort((a, b) => Number(a.shape_pt_sequence) - Number(b.shape_pt_sequence));
+    const xy = pts.map((p) => toXY(Number(p.shape_pt_lat), Number(p.shape_pt_lon)));
+    const cum = [0];
+    for (let i = 1; i < xy.length; i++) cum.push(cum[i - 1] + Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]));
+    if (xy.length > 1) lines[id] = { xy, cum, total: cum[cum.length - 1] };
+  }
+  shapeCache.set(g, lines);
+  return lines;
+}
+
+// Nearest point on a polyline at or beyond minAlong km: distance off it, distance along it, and the
+// line's bearing there. (minAlong keeps a loop's later stops from snapping to its start.)
+function project(line, p, minAlong = 0) {
+  let best = null;
+  for (let i = 1; i < line.xy.length; i++) {
+    if (line.cum[i] < minAlong) continue;
+    const [ax, ay] = line.xy[i - 1], [bx, by] = line.xy[i];
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / len2)) : 0;
+    const d = Math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy));
+    if (!best || d < best.d) best = { d, along: line.cum[i - 1] + t * Math.sqrt(len2), bearing: (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360 };
+  }
+  return best;
+}
+
+// g: loaded GTFS; schedule: buildSchedule(g); vessels: fixes in the common shape.
+// memory (Map mmsi -> block) carries block assignments between calls so docked boats keep theirs.
+function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()) {
+  const { minutes } = pacificNow(now);
+  const lines = shapeLines(g);
+  const terminals = {};
+  for (const s of g.stops) terminals[terminalName(s.stop_name)] ||= toXY(Number(s.stop_lat), Number(s.stop_lon));
+  // Whole trips (a multi-stop trip appears as several legs on the board; track it once).
+  const whole = new Map();
+  for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
+    if (whole.has(t.tripId)) continue;
+    const f = t.full || { stops: t.stops, times: [[t.dep, t.dep], [t.arr, t.arr]], gate: t.gate };
+    whole.set(t.tripId, { tripId: t.tripId, route: r.id, block: t.block, shape: t.shape, stops: f.stops, times: f.times, gate: f.gate,
+      dep: f.times[0][1], arr: f.times[f.times.length - 1][0], from: f.stops[0], to: f.stops[f.stops.length - 1] });
+  }
+  const trips = [...whole.values()];
+  const byBlock = {};
+  for (const t of trips) if (t.block) (byBlock[t.block] ||= []).push(t);
+  for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
+  const nextInBlock = (t) => (t.block && byBlock[t.block].find((x) => x.dep > t.dep)) || null;
+  const nowFor = (t) => (t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes); // after-midnight trips
+  const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate });
+
+  const live = vessels
+    .filter((v) => v.time && now - Date.parse(v.time) <= LIVE_MAX_AGE_MIN * 60000)
+    .map((v) => {
+      const xy = toXY(v.lat, v.lon);
+      const [terminal, km] = Object.entries(terminals).map(([n, t]) => [n, Math.hypot(t[0] - xy[0], t[1] - xy[1])]).sort((a, b) => a[1] - b[1])[0] || [null, Infinity];
+      const sog = v.sog ?? 0;
+      return { ...v, xy, ageSec: Math.max(0, Math.round((now - Date.parse(v.time)) / 1000)), nearest: { terminal, km: Math.round(km * 100) / 100 },
+        state: sog < 1.5 && km < 0.5 ? "docked" : sog < 1.5 ? "stopped" : "underway", trip: null, next: null };
+    });
+
+  // 1. Boats under way -> the trip they are on. Best (closest, on-course, plausible timing) first.
+  const cands = [];
+  for (const v of live) {
+    if (v.state !== "underway") continue;
+    const course = v.cog ?? v.heading;
+    for (const t of trips) {
+      const m = nowFor(t), line = lines[t.shape];
+      if (!line || m < t.dep - 10 || m > t.arr + 60) continue;
+      const p = project(line, v.xy);
+      if (p.d > 0.8) continue;
+      if (course != null && v.sog >= 3 && angleOff(course, p.bearing) > 60) continue;
+      const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
+      const behindKm = line.total * f - p.along; // negative = ahead of schedule
+      // A fix that fits two runs equally (e.g. both already past their arrival time) belongs to the
+      // later one: prefer the run that makes the boat least overdue.
+      const overdueMin = Math.max(0, m - t.arr);
+      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 });
+    }
+  }
+  cands.sort((a, b) => a.score - b.score);
+  const taken = new Set();
+  for (const { v, t, p, line } of cands) {
+    if (v.trip || taken.has(t.tripId)) continue;
+    taken.add(t.tripId);
+    const m = nowFor(t);
+    const remainingKm = Math.max(0, line.total - p.along);
+    const kmPerMin = v.sog >= 6 ? (v.sog * 1.852) / 60 : line.total / Math.max(1, t.arr - t.dep);
+    // ETA at every stop still ahead: distance along the track, plus docking at each stop and the
+    // scheduled dwell there (a boat waits for its departure time; at least 1 min if it's late).
+    const nStops = t.stops.length;
+    const alongs = [0];
+    for (let k = 1; k < nStops; k++) {
+      const xy = terminals[t.stops[k]];
+      alongs.push(k === nStops - 1 || !xy ? (k === nStops - 1 ? line.total : alongs[k - 1]) : (project(line, xy, alongs[k - 1])?.along ?? alongs[k - 1]));
+    }
+    const stopEtas = [];
+    let clock = m, at = p.along;
+    for (let k = 0; k < nStops; k++) {
+      const [sArr, sDep] = t.times[k];
+      if (k < nStops - 1 && alongs[k] <= p.along + 0.05) { stopEtas.push({ name: t.stops[k], arr: sArr, dep: sDep, passed: true, eta: null, km: 0 }); continue; }
+      const dist = Math.max(0, alongs[k] - at);
+      clock += dist / kmPerMin + (dist > 0.3 ? DOCKING_MIN : 0);
+      at = Math.max(at, alongs[k]);
+      stopEtas.push({ name: t.stops[k], arr: sArr, dep: sDep, passed: false, eta: Math.round(clock), km: Math.round(Math.max(0, alongs[k] - p.along) * 100) / 100 });
+      if (k < nStops - 1) clock = Math.max(clock + 1, sDep);
+    }
+    const eta = stopEtas[nStops - 1].eta;
+    v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
+    const n = nextInBlock(t);
+    if (n) {
+      taken.add(n.tripId);
+      const estDep = Math.max(n.dep, eta + TURNAROUND_MIN);
+      v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
+    }
+    if (t.block) memory.set(v.mmsi, t.block);
+  }
+
+  // 2. Docked boats -> their next departure from this terminal (same block if we know it).
+  for (const v of live) {
+    if (v.state !== "docked") continue;
+    const options = trips
+      // Up to 10 min past departure time a docked boat counts as departing late; beyond that it's
+      // more likely that sailing left on a boat we can't see, and this one is waiting for the next.
+      .filter((t) => t.from === v.nearest.terminal && !taken.has(t.tripId) && nowFor(t) <= t.dep + 10 && t.dep <= nowFor(t) + 120)
+      .sort((a, b) => a.dep - b.dep);
+    const known = memory.get(v.mmsi);
+    const n = options.find((t) => known && t.block === known) || options[0];
+    if (!n) continue;
+    taken.add(n.tripId);
+    const m = nowFor(n);
+    const estDep = Math.max(n.dep, m + (m > n.dep ? 1 : 0)); // still tied up after departure time = late
+    v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
+    if (n.block) memory.set(v.mmsi, n.block);
+  }
+  return live.map(({ xy, ...v }) => v);
+}
+
+module.exports = {
+  TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
+  terminalName, activeServices, buildSchedule, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts,
+  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN,
+};
