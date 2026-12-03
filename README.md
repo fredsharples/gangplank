@@ -60,11 +60,12 @@ I wrote these from the providers' docs. I couldn't call the live APIs from my sa
 
 ## Auto-deploy
 
-`.github/workflows/deploy.yml` runs the tests and then `firebase deploy` on every push to `main`. You can also run it by hand from the Actions tab. One-time setup:
+`.github/workflows/deploy.yml` runs the tests on every push and pull request, and runs `firebase deploy` whenever `main` changes. Changes made anywhere, Claude Code on mobile included, go live once they're on `main`. You can also start a deploy by hand from the Actions tab with **Run workflow**.
 
-1. **Service account.** In the Google Cloud console for your Firebase project, go to IAM & Admin > Service Accounts and create one, e.g. `github-deploy`. Give it these roles: Firebase Admin, Cloud Functions Admin, Service Account User, Secret Manager Admin, Cloud Scheduler Admin and Artifact Registry Administrator. Then open it, go to Keys > Add key > JSON, and download the key.
-2. **GitHub secret.** In the repo, go to Settings > Secrets and variables > Actions > New repository secret. Name it `FIREBASE_SERVICE_ACCOUNT` and paste the whole JSON key in as the value. Then delete the downloaded file.
-3. **Settings.** On the same page, under the **Variables** tab, add any of the `functions/.env` settings you want to change from `.env.example`. They use the same names, e.g. `GATE_OVERRIDES` = `C>B` and `NWS_CONTACT` = your contact. The API keys stay in Secret Manager as before (`firebase functions:secrets:set`).
+The workflow logs in to Google Cloud without a stored key (Workload Identity Federation), so nothing secret sits in GitHub. One-time setup:
+
+1. **Deploy account.** From a machine with `gcloud` and `gh` logged in, run `scripts/setup-github-deploy.sh`. It creates a `github-deploy` service account with the roles `firebase deploy` needs, and lets only workflow runs from this repo's `main` branch use it. It also sets the repo variables `GCP_WIF_PROVIDER` and `GCP_DEPLOY_SA`. Until those are set, the workflow only runs the tests.
+2. **Settings.** In the repo, go to Settings > Secrets and variables > Actions > **Variables** and add any of the `functions/.env` settings you want to change from `.env.example`. They use the same names, e.g. `NWS_CONTACT` = your contact and `GATE_OVERRIDES` = `C>B`. The API keys stay in Secret Manager as before (`firebase functions:secrets:set`).
 
 The project the workflow deploys to comes from `.firebaserc`.
 
@@ -82,13 +83,12 @@ A changed gate is shown in orange, with the timetable's gate next to it.
 
 ## Editing the page
 
-Edit `public/index.src.html`, then rebuild `public/index.html`. The build inlines Leaflet's CSS:
+Edit `public/index.src.html`, then rebuild `public/index.html`, which inlines Leaflet's CSS from `scripts/leaflet.css`:
 
 ```bash
-npx clean-css-cli -o /tmp/l.css node_modules/leaflet/dist/leaflet.css  # or any copy of leaflet.css 1.9.4
-python3 -c "s=open('public/index.src.html').read();open('public/index.html','w').write(s.replace('/*LEAFLET_CSS*/',open('/tmp/l.css').read()))"
+node scripts/build-html.js
 ```
 
-Or edit `public/index.html` directly and ignore the .src file.
+Commit both files. CI fails if they're out of step.
 
 Not affiliated with Golden Gate Ferry. Map tiles © OpenStreetMap contributors.

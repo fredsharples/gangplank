@@ -1,35 +1,54 @@
-# Tests and deploys the board (Hosting, Functions, Firestore rules) on every push to main.
-# One-time setup: see "Auto-deploy" in README.md.
+# Tests every push and pull request; deploys the board (Hosting, Functions, Firestore rules)
+# when main changes, or by hand from the Actions tab. One-time setup: "Auto-deploy" in README.md.
 name: Deploy
 
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: deploy
+  group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: functions/package-lock.json
-
       - name: Install and test functions
         working-directory: functions
         run: |
           npm ci
           npm test
+      - name: public/index.html is built from index.src.html
+        run: |
+          node scripts/build-html.js
+          git diff --exit-code public/index.html || { echo "::error::Run node scripts/build-html.js and commit public/index.html"; exit 1; }
+
+  deploy:
+    needs: test
+    # Runs once scripts/setup-github-deploy.sh has set GCP_WIF_PROVIDER.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GCP_WIF_PROVIDER != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # keyless Google Cloud login (Workload Identity Federation)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+        working-directory: functions
 
       # functions/.env isn't committed: build it from .env.example plus any repository variables
       # (Settings > Secrets and variables > Actions > Variables) with the same names.
@@ -54,7 +73,8 @@ jobs:
 
       - uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
 
       - name: Deploy
         run: npx --yes firebase-tools deploy --non-interactive --force
