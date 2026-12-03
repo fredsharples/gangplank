@@ -73,14 +73,8 @@ h2 small{font:italic 400 13px var(--text);color:var(--mute)}
 .dep .exp{font-weight:600;color:var(--ink);font-size:15px}
 .mute{color:var(--mute);font-weight:400}
 .gatechg{color:var(--orange);font-weight:700}
-.ridecard{margin:0 0 12px;padding:12px 16px;background:var(--orange-soft);border:1px solid var(--brass);border-left:5px solid var(--orange);border-radius:8px}
-.ridecard .lbl{font:italic 700 15px var(--head);color:var(--mute);margin-bottom:4px}
-.ridecard .lbl a.boatlink{color:var(--orange);font-style:normal;text-decoration:none}
-.ridecard .run{font-size:15px;font-weight:600}
-.ridecard .eta{font-size:22px;font-weight:700;line-height:1.2;margin:4px 0}
-.ridecard .sub{display:block;font-size:13px;color:var(--mute);margin-top:3px;line-height:1.4}
-.ridecard .sub b{color:var(--ink);font-weight:600}
-.ridecard ol{list-style:none;margin:4px 0 0;padding:0;font-size:14px}.ridecard ol li{padding:1px 0}.ridecard ol .done{color:var(--mute)}
+.dep.live{background:var(--orange-soft);border-left:4px solid var(--orange);padding-left:10px;padding-right:8px;margin:0 -4px;border-radius:6px}
+.dep.live .boat{display:block;margin-top:3px}.dep.live .st .sub{display:block;font-size:12px;font-weight:400;color:var(--mute)}
 h3.later{font:italic 700 15px var(--head);color:var(--mute);margin:4px 0 0}
 .dep .boat a,.vlist a.nm{color:var(--orange);font-weight:700;text-decoration:none;cursor:pointer}
 .est{border-bottom:1px dotted currentColor}
@@ -370,21 +364,23 @@ function renderBoard() {
   const rows = dir.trips.map((t) => {
     const p = predictionFor(t, dir);
     const eff = t.dep + (p ? p.delay : 0);
-    return { t, p, eff, gone: eff < n - 1 };
+    const underway = !!p?.underway; // left, and a live boat shows it still on its way
+    return { t, p, eff, underway, gone: !underway && eff < n - 1 };
   });
-  const upcoming = rows.filter((r) => !r.gone), past = rows.filter((r) => r.gone);
-  // Once today's last boat has gone, lead with tomorrow (unless the rider picked Today).
-  const todayDone = !upcoming.length;
+  const onWater = rows.filter((r) => r.underway);
+  const upcoming = rows.filter((r) => !r.gone && !r.underway), past = rows.filter((r) => r.gone);
+  // Once today's last boat has gone (and arrived), lead with tomorrow (unless the rider picked Today).
+  const todayDone = !upcoming.length && !onWater.length;
   const showTomorrow = state.day === "tomorrow" || (state.day !== "today" && todayDone);
   state.showingTomorrow = showTomorrow;
   $("daytog").innerHTML = `<button type="button" data-day="today" aria-pressed="${!showTomorrow}">Today${todayDone ? " · done" : ""}</button><button type="button" data-day="tomorrow" aria-pressed="${showTomorrow}">Tomorrow</button>`;
-  const inTxt = (r) => { const u = r.eff - n; return r.gone ? (r.p?.underway ? "Under way" : "Departed") : u <= 0 ? "Now" : u < 60 ? `in ${u} min` : `in ${Math.floor(u / 60)} h ${u % 60} m`; };
+  const inTxt = (r) => { const u = r.eff - n; return r.underway ? "Under way" : r.gone ? "Departed" : u <= 0 ? "Now" : u < 60 ? `in ${u} min` : `in ${Math.floor(u / 60)} h ${u % 60} m`; };
   const estMark = (p, html) => p?.est ? `<span class="est" title="Estimated from the boat's live position">${html}</span>` : html;
   // Question 2: when will it actually go?
   const expected = (r) => {
     const { t, p, eff } = r;
     if (!p) return `<span class="mute">Scheduled · no live data yet</span>`;
-    if (p.underway) return estMark(p, `Left · arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)}`);
+    if (p.underway) return `<span class="${p.arrDelay >= 2 ? "late" : "ontime"}">${estMark(p, `Arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)} · ${lateTxt(p.arrDelay)}`)}</span>`;
     if (Math.abs(p.delay) < 2) return `<span class="ontime">${estMark(p, `${p.est ? "Expected " : ""}on time`)}</span>`;
     if (p.delay > 0) return `<span class="late">${estMark(p, `Expected ${p.est ? "~" : ""}${fmtMin(eff)} ${ampm(eff)} · ${p.delay} min late`)}</span>`;
     return `<span class="ontime">${estMark(p, `Expected ${fmtMin(eff)} ${ampm(eff)} · ${-p.delay} min early`)}</span>`;
@@ -399,6 +395,16 @@ function renderBoard() {
     return `${boatLink(b)}<span class="sub">${esc(role + boatWhere(b))}</span>`;
   };
   const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
+  // A boat under way: where it is now, the gate it docks at, and its next run.
+  const liveRow = (r) => {
+    const { t, p } = r, b = p.boat, ag = arrGate(t), nx = b.next;
+    return `<li class="dep live">
+      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
+      <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
+        ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
+        ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(short(nx.to))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
+      <div class="st"><span class="in">Under way</span><span class="sub">fix ${esc(ago(b.time))}</span></div></li>`;
+  };
   const row = (r) => {
     const { t, p } = r, v = vessel(r);
     return `<li class="dep${r.gone ? " gone" : ""}">
@@ -417,40 +423,10 @@ function renderBoard() {
         <dt>Expected</dt><dd>${expected(first)}<span class="sub">Leaves ${inTxt(first).replace(/^in /, "in ")} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
-  $("board").innerHTML = rideCards(route) + (first ? `<li>${card}</li>` + (upcoming.length > 1 ? `<li><h3 class="later">Later today</h3></li>` + upcoming.slice(1).map(row).join("") : "")
+  const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";
+  $("board").innerHTML = liveHtml + (first ? `<li>${card}</li>` + (upcoming.length > 1 ? `<li><h3 class="later">Later today</h3></li>` + upcoming.slice(1).map(row).join("") : "")
     : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
-}
-
-// For riders on board: every boat under way on this route, where it is, when it gets in, how late,
-// where it docks, and what it does next. Boats on the selected direction come first.
-function rideCards(route) {
-  const ids = new Set(route.directions.flatMap((d) => d.trips.map((t) => t.tripId)));
-  const dir = route.directions.find((d) => dirKey(d) === state.dir);
-  const boats = liveBoats().filter((v) => v.trip && ids.has(v.trip.tripId))
-    .sort((a, b) => (short(b.trip.from) === short(dir?.from || "")) - (short(a.trip.from) === short(dir?.from || "")) || a.trip.dep - b.trip.dep);
-  const routeAlerts = state.alerts.filter((a) => (a.informed || []).some((i) => i.route === route.id));
-  return boats.map((v) => {
-    const t = v.trip, se = t.stopEtas || [];
-    const late = t.arrDelay;
-    const eta = `<span class="${late >= 2 ? "late" : "ontime"}"><span class="est" title="Estimated from the boat's live position">Arriving ~${fmtMin(t.eta)} ${ampm(t.eta)}</span> · ${lateTxt(late)}</span>`;
-    const ahead = se.filter((s) => !s.passed);
-    const stops = se.length > 2 ? `<ol>${se.map((s, k) => s.passed ? `<li class="done">✓ ${esc(short(s.name))} · left</li>`
-      : `<li>${esc(short(s.name))} · ~${fmtMin(s.eta)} ${ampm(s.eta)} <span class="mute">(due ${fmtMin(s.arr)}${s.eta - s.arr >= 2 ? `, ${s.eta - s.arr} min late` : ""})</span>${t.gates?.[k] ? ` · ${gateHtml(gateInfo(t.gates[k], s.name, null, false))}` : ""}</li>`).join("")}</ol>` : "";
-    const ag = gateInfo(t.arrGate, t.to, null, false);
-    const n = v.next;
-    const nextTxt = n ? `Then: <b>${fmtMin(n.dep)} ${ampm(n.dep)}</b> to ${esc(short(n.to))}${n.depDelay >= 2 ? `, leaving ~${fmtMin(n.estDep)} (${n.depDelay} min late)` : ", on time"}${n.gate ? ` from ${gateHtml(gateInfo(n.gate, n.from, null, true))}` : ""}` : "";
-    return `<li><div class="ridecard" aria-live="polite">
-      <div class="lbl">On the water now · ${boatLink(v)}</div>
-      <div class="run">${fmtMin(t.dep)} ${ampm(t.dep)} ${esc(short(t.from))} → ${esc(short(t.to))}</div>
-      <div class="eta">${eta}</div>
-      <span class="sub">${esc(t.remainingKm < 0.3 ? `Arriving at ${short(t.to)}` : `${mi(t.remainingKm)} from ${short(t.to)}`)}${v.sog != null ? ` · ${v.sog.toFixed(1)} kn` : ""} · fix ${esc(ago(v.time))}</span>
-      ${stops}
-      ${ag ? `<span class="sub">Docks at ${gateHtml(ag, true)}</span>` : ""}
-      ${nextTxt ? `<span class="sub">${nextTxt}</span>` : ""}
-      ${routeAlerts.length ? `<span class="sub"><a href="#alerts" class="late">${routeAlerts.length} alert${routeAlerts.length > 1 ? "s" : ""} for this route</a></span>` : ""}
-      </div></li>`;
-  }).join("");
 }
 
 // Tomorrow's timetable: scheduled times only; expected times and vessels come once boats are out.
