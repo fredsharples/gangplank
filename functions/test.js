@@ -202,6 +202,44 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.ok(Math.abs(tib.km - 2.76) < 0.1, `km to Tiburon ${tib.km}`);
 }
 
+// ---- gates: arrival gate per trip, gate positions, which gate a docked boat is at ----
+{
+  assert.deepEqual(gf.directions[1].trips.map((t) => [t.tripId, t.toStop, t.arrGate]), [["d", "43000", "C"]]);
+  const g4 = {
+    stops: [{ stop_id: "B", stop_name: "San Francisco-Gate B", stop_lat: "37.7965", stop_lon: "-122.3935" },
+      { stop_id: "C", stop_name: "San Francisco-Gate C", stop_lat: "37.7955", stop_lon: "-122.3925" },
+      { stop_id: "N", stop_name: "Sausalito", stop_lat: "37.8565", stop_lon: "-122.4784" }],
+    routes: [{ route_id: "R" }], calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [{ route_id: "R", service_id: "WK", trip_id: "out", direction_id: "0", block_id: "K" }],
+    stopTimes: [{ trip_id: "out", stop_id: "C", departure_time: "08:30:00", stop_sequence: "1" }, { trip_id: "out", stop_id: "N", arrival_time: "09:00:00", stop_sequence: "2" }],
+    shapes: [],
+  };
+  const at = new Date("2026-11-30T16:20:00Z");
+  const s4 = L.buildSchedule(g4, at);
+  assert.deepEqual(s4.gates.map((x) => [x.terminal, x.gate]), [["San Francisco", "B"], ["San Francisco", "C"]]);
+  // Timetable says Gate C, but the boat is tied up at B (~10 m from B, ~140 m from C).
+  const [v] = L.trackVessels(g4, s4, [{ mmsi: "9", name: "NAPA", lat: 37.7966, lon: -122.3935, sog: 0, time: at.toISOString() }], at);
+  assert.equal(v.state, "docked");
+  assert.equal(v.atGate, "B");
+  assert.equal(v.next.tripId, "out");
+  assert.equal(v.next.gate, "C");
+  // Gates too close together to tell apart -> no guess.
+  assert.equal(L.gateAt([{ terminal: "X", gate: "B", lat: 37.8, lon: -122.4 }, { terminal: "X", gate: "C", lat: 37.80005, lon: -122.4 }], "X", [-122.4 * Math.cos(37.85 * Math.PI / 180) * 111.32, 37.8 * 110.57]), null);
+}
+
+// ---- gate closures in GG alerts ----
+{
+  const gn = (header, description = "") => L.gateNotices([{ id: "a", header, description }]).map((n) => [n.closed, n.use]);
+  assert.deepEqual(gn("Gate C Closure", "Gate C at the SF Ferry Building is temporarily out of service. Larkspur and Sausalito ferries will depart from Gate B."), [[["C"], "B"]]);
+  assert.deepEqual(gn("All boats will board at Gate B while Gate C is closed for repairs"), [[["C"], "B"]], "B is where to board, not closed");
+  assert.deepEqual(gn("Closure of Gate C", "Ferries relocated to Gate E."), [[["C"], "E"]]);
+  assert.deepEqual(gn("Gate C remains closed until further notice"), [[["C"], null]]);
+  assert.deepEqual(gn("Gates B and C are closed"), [[["B", "C"], null]]);
+  assert.deepEqual(gn("Sausalito 3:05 PM departure operated by a smaller vessel"), []);
+  assert.deepEqual(L.parseGateOverrides("C>B, e").map((n) => [n.closed, n.use]), [[["C"], "B"], [["E"], null]]);
+  assert.deepEqual(L.parseGateOverrides(""), []);
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");

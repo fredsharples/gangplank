@@ -131,6 +131,20 @@ function shapePaths(g) {
   return out;
 }
 
+// Every gate the feed knows ("San Francisco-Gate B" etc.) with its position, so a docked boat can
+// be placed at the gate it is actually tied up at.
+function gateStops(g) {
+  const seen = new Map();
+  for (const s of g.stops || []) {
+    const m = /\bGate\s+(\w+)/i.exec(s.stop_name || "");
+    const lat = Number(s.stop_lat), lon = Number(s.stop_lon);
+    if (!m || !Number.isFinite(lat) || !Number.isFinite(lon) || (!lat && !lon)) continue;
+    const terminal = terminalName(s.stop_name), gate = m[1].toUpperCase();
+    seen.set(`${terminal}|${gate}`, { terminal, gate, lat, lon });
+  }
+  return [...seen.values()];
+}
+
 // Builds today's departures for every route, grouped by route + direction.
 function buildSchedule(g, now = new Date()) {
   const { ymd, weekday } = pacificNow(now);
@@ -182,6 +196,8 @@ function buildSchedule(g, now = new Date()) {
       headsign: t.trip_headsign || to,
       fromStop: first.stop_id,
       gate: gate ? gate[1] : null,
+      toStop: last.stop_id,
+      arrGate: gateOf(last.stop_id), // the gate it docks at (SF has several)
       dep: times[0][1],
       arr: times[times.length - 1][0],
       stops: names,
@@ -210,7 +226,7 @@ function buildSchedule(g, now = new Date()) {
   const routeForPair = {};
   for (const r of routes) for (const d of Object.values(r.directions)) if (d.from !== d.to) routeForPair[[d.from, d.to].sort().join("|")] ||= r;
   for (const { sts, names, times, base } of multi) {
-    const full = { stops: names, times, gate: gateOf(sts[0].stop_id) };
+    const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)) };
     for (let i = 0; i < names.length - 1; i++) for (let j = i + 1; j < names.length; j++) {
       const r = names[i] !== names[j] && routeForPair[[names[i], names[j]].sort().join("|")];
       if (!r) continue;
@@ -219,13 +235,14 @@ function buildSchedule(g, now = new Date()) {
         const k = `${names[i]} → ${names[j]}`;
         d = r.directions[k] = { id: k, from: names[i], to: names[j], fromStop: sts[i].stop_id, toStop: sts[j].stop_id, path: null, trips: [] };
       }
-      d.trips.push({ ...base, headsign: names[names.length - 1], fromStop: sts[i].stop_id, gate: gateOf(sts[i].stop_id),
+      d.trips.push({ ...base, headsign: names[names.length - 1], fromStop: sts[i].stop_id, gate: gateOf(sts[i].stop_id), toStop: sts[j].stop_id, arrGate: gateOf(sts[j].stop_id),
         dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1), board: i, alight: j, full });
     }
   }
   for (const r of routes) for (const d of Object.values(r.directions)) d.trips.sort((a, b) => a.dep - b.dep);
   return {
     serviceDate: ymd,
+    gates: gateStops(g),
     routes: routes
       .filter((r) => Object.keys(r.directions).length)
       .map((r) => ({ ...r, directions: Object.values(r.directions) })),
@@ -286,6 +303,35 @@ function parseServiceAlerts(json, now = Date.now()) {
     })
     .filter((a) => a.header || a.description)
     .filter((a) => !a.periods.length || a.periods.some((p) => (!p.start || p.start <= nowS) && (!p.end || p.end >= nowS)));
+}
+
+// Gate closures and moves in GG Ferry alerts, e.g. "Gate C at the SF Ferry Building is closed for
+// repairs; all departures will board at Gate B". -> [{ closed: ["C"], use: "B" | null, alertId, text }]
+// Alerts name the gate and what happened to it in many wordings, so this looks for a gate letter
+// near a closure word, and for "Gate X" after a board/use/relocated-to phrase.
+const CLOSED_RE = /\bGates?\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b(?:(?!\bGate)[^.;]){0,80}?\b(?:is|are|will be|remains?|has been|have been)?\s*(?:temporarily\s+)?(?:closed|closure|out of service|not in service|unavailable|inaccessible|disabled|off-?line|under (?:repair|construction|maintenance))/gi;
+const CLOSED_RE2 = /\b(?:closure|closing|shutdown)\s+of\s+Gates?\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b/gi;
+const USE_RE = /\b(?:board(?:ing)?|depart(?:ing|ures?)?|arriv(?:e|ing|als?)|dock(?:ing)?|use|using|relocated|moved|operat(?:e|ing))\b[^.;]{0,40}?\b(?:at|from|to|out of|via)\s+Gate\s+([A-Z])\b/gi;
+const letters = (s) => s.toUpperCase().match(/\b[A-Z]\b/g) || [];
+function gateNotices(alerts) {
+  const out = [];
+  for (const a of alerts || []) {
+    const text = `${a.header || ""}. ${a.description || ""}`;
+    const closed = new Set();
+    for (const re of [CLOSED_RE, CLOSED_RE2]) for (const m of text.matchAll(re)) letters(m[1]).forEach((g) => closed.add(g));
+    if (!closed.size) continue;
+    const use = [...text.matchAll(USE_RE)].map((m) => m[1].toUpperCase()).find((g) => !closed.has(g)) || null;
+    out.push({ closed: [...closed], use, alertId: a.id || null, text: a.header || a.description || "" });
+  }
+  return out;
+}
+
+// GATE_OVERRIDES param, e.g. "C>B" (Gate C closed, boats use B) or "C" (closed, no set replacement).
+function parseGateOverrides(s) {
+  return String(s || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => {
+    const [c, u] = x.split(">").map((y) => y.trim().toUpperCase());
+    return { closed: letters(c), use: u && /^[A-Z]$/.test(u) ? u : null, alertId: null, text: "Set by the board's operator", source: "config" };
+  }).filter((n) => n.closed.length);
 }
 
 // ---------- NWS marine ----------
@@ -418,6 +464,17 @@ function project(line, p, minAlong = 0) {
   return best;
 }
 
+// The gate a boat tied up at a terminal is at: the nearest of that terminal's gates, if it is within
+// 300 m and clearly (30 m+) nearer than the next one. Null when the feed can't tell them apart.
+function gateAt(gates, terminal, xy) {
+  const near = (gates || []).filter((g) => g.terminal === terminal)
+    .map((g) => { const p = toXY(g.lat, g.lon); return [g.gate, Math.hypot(p[0] - xy[0], p[1] - xy[1])]; })
+    .sort((a, b) => a[1] - b[1]);
+  if (!near.length || near[0][1] > 0.3) return null;
+  if (near.length > 1 && near[1][1] - near[0][1] < 0.03) return null;
+  return near[0][0];
+}
+
 // g: loaded GTFS; schedule: buildSchedule(g); vessels: fixes in the common shape.
 // memory (Map mmsi -> block) carries block assignments between calls so docked boats keep theirs.
 function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()) {
@@ -429,8 +486,9 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   const whole = new Map();
   for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
     if (whole.has(t.tripId)) continue;
-    const f = t.full || { stops: t.stops, times: [[t.dep, t.dep], [t.arr, t.arr]], gate: t.gate };
+    const f = t.full || { stops: t.stops, times: [[t.dep, t.dep], [t.arr, t.arr]], gate: t.gate, gates: [t.gate, t.arrGate ?? null] };
     whole.set(t.tripId, { tripId: t.tripId, route: r.id, block: t.block, shape: t.shape, stops: f.stops, times: f.times, gate: f.gate,
+      gates: f.gates || [], arrGate: (f.gates || []).at(-1) ?? null,
       dep: f.times[0][1], arr: f.times[f.times.length - 1][0], from: f.stops[0], to: f.stops[f.stops.length - 1] });
   }
   const trips = [...whole.values()];
@@ -439,7 +497,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
   const nextInBlock = (t) => (t.block && byBlock[t.block].find((x) => x.dep > t.dep)) || null;
   const nowFor = (t) => (t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes); // after-midnight trips
-  const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate });
+  const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate, arrGate: t.arrGate, gates: t.gates });
 
   const live = vessels
     .filter((v) => v.time && now - Date.parse(v.time) <= LIVE_MAX_AGE_MIN * 60000)
@@ -511,6 +569,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   // 2. Docked boats -> their next departure from this terminal (same block if we know it).
   for (const v of live) {
     if (v.state !== "docked") continue;
+    v.atGate = gateAt(schedule.gates, v.nearest.terminal, v.xy);
     const options = trips
       // Up to 10 min past departure time a docked boat counts as departing late; beyond that it's
       // more likely that sailing left on a boat we can't see, and this one is waiting for the next.
@@ -530,6 +589,6 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
-  terminalName, activeServices, buildSchedule, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts,
+  terminalName, activeServices, buildSchedule, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN,
 };

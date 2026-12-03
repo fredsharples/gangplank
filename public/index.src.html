@@ -72,6 +72,15 @@ h2 small{font:italic 400 13px var(--text);color:var(--mute)}
 .dep .boat{grid-column:2/-1;font-size:13px;line-height:1.35;color:var(--mute)}
 .dep .exp{font-weight:600;color:var(--ink);font-size:15px}
 .mute{color:var(--mute);font-weight:400}
+.gatechg{color:var(--orange);font-weight:700}
+.ridecard{margin:0 0 12px;padding:12px 16px;background:var(--orange-soft);border:1px solid var(--brass);border-left:5px solid var(--orange);border-radius:8px}
+.ridecard .lbl{font:italic 700 15px var(--head);color:var(--mute);margin-bottom:4px}
+.ridecard .lbl a.boatlink{color:var(--orange);font-style:normal;text-decoration:none}
+.ridecard .run{font-size:15px;font-weight:600}
+.ridecard .eta{font-size:22px;font-weight:700;line-height:1.2;margin:4px 0}
+.ridecard .sub{display:block;font-size:13px;color:var(--mute);margin-top:3px;line-height:1.4}
+.ridecard .sub b{color:var(--ink);font-weight:600}
+.ridecard ol{list-style:none;margin:4px 0 0;padding:0;font-size:14px}.ridecard ol li{padding:1px 0}.ridecard ol .done{color:var(--mute)}
 h3.later{font:italic 700 15px var(--head);color:var(--mute);margin:4px 0 0}
 .dep .boat a,.vlist a.nm{color:var(--orange);font-weight:700;text-decoration:none;cursor:pointer}
 .est{border-bottom:1px dotted currentColor}
@@ -178,10 +187,13 @@ function demoData() {
       { id: "LARK", name: "Larkspur", directions: [mk("Larkspur Ferry Terminal", "San Francisco Ferry Terminal", [-30, 15, 75, 150])] },
     ] },
     live: [{ tripId: "Sau2", stopId: "Sausalito Ferry Terminal", aimedDep: null, expectedDep: null, delay: 4 }],
+    gateNotices: [{ closed: ["C"], use: "B", alertId: null, text: "Sample: Gate C closed" }],
     alerts: [{ id: "d1", header: "Sample alert: Sausalito 3:05 PM departure operated by a smaller vessel", description: "This is example text so you can see how alerts look.", informed: [{ route: "SAUS" }], periods: [] }],
     marine: { zones: ["PZZ530"], alerts: [{ id: "m1", event: "Small Craft Advisory", smallCraft: true, headline: "Sample: Small Craft Advisory until 9 PM this evening", description: "* WHAT...West winds 15 to 25 kt with gusts up to 30 kt.\n* WHERE...San Francisco Bay north of the Bay Bridge.", areas: "San Pablo Bay, Suisun Bay, the West Delta and the San Francisco Bay north of the Bay Bridge", ends: null }] },
     vessels: { provider: "sample", vessels: [
-      { mmsi: "0", name: "SAMPLE A", lat: 37.835, lon: -122.445, sog: 14.2, cog: 125, heading: 125, time: new Date(Date.now() - 20000).toISOString() },
+      { mmsi: "0", name: "SAMPLE A", lat: 37.835, lon: -122.445, sog: 14.2, cog: 125, heading: 125, time: new Date(Date.now() - 20000).toISOString(), state: "underway",
+        trip: { tripId: "Sau1", from: "Sausalito Ferry Terminal", to: "San Francisco Ferry Terminal", stops: ["Sausalito Ferry Terminal", "San Francisco Ferry Terminal"], dep: n - 12, arr: n + 13, eta: n + 17, arrDelay: 4, remainingKm: 3.1, arrGate: "C", gates: [null, "C"], stopEtas: [] },
+        next: { tripId: "San9", from: "San Francisco Ferry Terminal", to: "Sausalito Ferry Terminal", dep: n + 20, estDep: n + 22, depDelay: 2, gate: "C" } },
       { mmsi: "1", name: "SAMPLE B", lat: 37.8562, lon: -122.4779, sog: 0, cog: 0, heading: 300, time: new Date(Date.now() - 140000).toISOString() },
     ] },
   };
@@ -196,7 +208,7 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"])
     const v = r.value;
     if (p === "schedule") state.schedule = v;
     if (p === "live") state.live = v.predictions || [];
-    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt;
+    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [];
     if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
     if (p === "vessels") state.vessels = v;
   });
@@ -257,7 +269,31 @@ function boatWhere(v) {
   if (v.state === "stopped") return `stopped ${mi(v.nearest.km)} from ${short(v.nearest.terminal)}`;
   return `under way ${mi(v.nearest.km)} from ${short(v.nearest.terminal)}, not on a scheduled run`;
 }
-const gateTxt = (t) => (t.gate ? `Gate ${esc(t.gate)} · ` : ""); // the gate you board at
+// ---------- gates ----------
+// The gate a trip really uses at a terminal. Best evidence first: the boat itself tied up at a
+// gate (AIS position), then a gate closure in the GG alerts (or the GATE_OVERRIDES setting), else
+// the timetable. -> { gate, was?, why?, guess? } or null if the timetable names no gate there.
+function gateInfo(sched, terminal, boat, boarding) {
+  if (!sched) return null;
+  if (boarding && boat?.state === "docked" && boat.atGate && boat.nearest?.terminal === terminal) {
+    return boat.atGate === sched ? { gate: sched, why: `${boat.name} is tied up there` }
+      : { gate: boat.atGate, was: sched, why: `${boat.name} is tied up at Gate ${boat.atGate}` };
+  }
+  const n = (state.gateNotices || []).find((x) => x.closed.includes(sched));
+  if (!n) return { gate: sched };
+  if (n.use) return { gate: n.use, was: sched, why: `Gate ${sched} is closed` };
+  const seen = Object.entries(state.vessels?.gatesSeen?.[terminal] || {}).filter(([g]) => !n.closed.includes(g)).sort((a, b) => Date.parse(b[1]) - Date.parse(a[1]))[0];
+  return { gate: seen?.[0] || null, was: sched, guess: true, why: `Gate ${sched} is closed${seen ? `; boats have been using Gate ${seen[0]} (seen ${ago(seen[1])})` : ""}` };
+}
+function gateHtml(gi, long) {
+  if (!gi) return "";
+  if (!gi.was) return `Gate ${esc(gi.gate)}`;
+  const g = gi.gate ? `<span class="gatechg">Gate ${esc(gi.gate)}${gi.guess ? "?" : ""}</span>` : `<span class="gatechg">Gate ${esc(gi.was)} closed</span>`;
+  return long ? `${g} <span class="mute">(timetable says ${esc(gi.was)}: ${esc(gi.why)}${gi.gate ? "" : "; check the signs"})</span>` : `${g}${gi.gate ? ` <span class="mute">(not ${esc(gi.was)})</span>` : ""}`;
+}
+const depGate = (t, boat) => gateInfo(t.gate, t.stops[0], boat && boat.next?.tripId === t.tripId ? boat : null, true);
+const arrGate = (t) => gateInfo(t.arrGate, t.stops.at(-1), null, false);
+const gateTxt = (t, boat) => { const h = gateHtml(depGate(t, boat)); return h ? `${h} · ` : ""; }; // the gate you board at
 const boatLink = (v) => `<a class="boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>`;
 function boatLine(v, trip) {
   if (v.next?.tripId === trip.tripId && v.trip) return `${boatLink(v)} is on its way in: ${esc(boatWhere(v))}`;
@@ -365,23 +401,54 @@ function renderBoard() {
     const { t, p } = r, v = vessel(r);
     return `<li class="dep${r.gone ? " gone" : ""}">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span></div>
+      <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t, p?.boat)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span>${arrGate(t)?.was ? ` at ${gateHtml(arrGate(t))}` : ""}</div>
       <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
   };
   const earlierHtml = past.length ? `<details class="earlier"><summary>Earlier today (${past.length})</summary><ol class="board">${past.map(row).join("")}</ol></details>` : "";
   if (showTomorrow) return renderTomorrow(route, todayDone, earlierHtml);
   const first = upcoming[0];
-  if (first) state.nextBoat = { trip: first.t, from: dir.from };
+  if (first) state.nextBoat = { trip: first.t, from: dir.from, gate: depGate(first.t, first.p?.boat) };
   const card = first ? `<div class="nextcard" aria-live="polite">
       <div class="lbl">Next boat from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
       <dl>
-        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from Gate ${esc(first.t.gate)}</span>` : ""}</dd>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from ${gateHtml(depGate(first.t, first.p?.boat), true)}</span>` : ""}</dd>
         <dt>Expected</dt><dd>${expected(first)}<span class="sub">Leaves ${inTxt(first).replace(/^in /, "in ")} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
-  $("board").innerHTML = first ? `<li>${card}</li>` + (upcoming.length > 1 ? `<li><h3 class="later">Later today</h3></li>` + upcoming.slice(1).map(row).join("") : "")
-    : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`;
+  $("board").innerHTML = rideCards(route) + (first ? `<li>${card}</li>` + (upcoming.length > 1 ? `<li><h3 class="later">Later today</h3></li>` + upcoming.slice(1).map(row).join("") : "")
+    : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
+}
+
+// For riders on board: every boat under way on this route, where it is, when it gets in, how late,
+// where it docks, and what it does next. Boats on the selected direction come first.
+function rideCards(route) {
+  const ids = new Set(route.directions.flatMap((d) => d.trips.map((t) => t.tripId)));
+  const dir = route.directions.find((d) => dirKey(d) === state.dir);
+  const boats = liveBoats().filter((v) => v.trip && ids.has(v.trip.tripId))
+    .sort((a, b) => (short(b.trip.from) === short(dir?.from || "")) - (short(a.trip.from) === short(dir?.from || "")) || a.trip.dep - b.trip.dep);
+  const routeAlerts = state.alerts.filter((a) => (a.informed || []).some((i) => i.route === route.id));
+  return boats.map((v) => {
+    const t = v.trip, se = t.stopEtas || [];
+    const late = t.arrDelay;
+    const eta = `<span class="${late >= 2 ? "late" : "ontime"}"><span class="est" title="Estimated from the boat's live position">Arriving ~${fmtMin(t.eta)} ${ampm(t.eta)}</span> · ${lateTxt(late)}</span>`;
+    const ahead = se.filter((s) => !s.passed);
+    const stops = se.length > 2 ? `<ol>${se.map((s, k) => s.passed ? `<li class="done">✓ ${esc(short(s.name))} · left</li>`
+      : `<li>${esc(short(s.name))} · ~${fmtMin(s.eta)} ${ampm(s.eta)} <span class="mute">(due ${fmtMin(s.arr)}${s.eta - s.arr >= 2 ? `, ${s.eta - s.arr} min late` : ""})</span>${t.gates?.[k] ? ` · ${gateHtml(gateInfo(t.gates[k], s.name, null, false))}` : ""}</li>`).join("")}</ol>` : "";
+    const ag = gateInfo(t.arrGate, t.to, null, false);
+    const n = v.next;
+    const nextTxt = n ? `Then: <b>${fmtMin(n.dep)} ${ampm(n.dep)}</b> to ${esc(short(n.to))}${n.depDelay >= 2 ? `, leaving ~${fmtMin(n.estDep)} (${n.depDelay} min late)` : ", on time"}${n.gate ? ` from ${gateHtml(gateInfo(n.gate, n.from, null, true))}` : ""}` : "";
+    return `<li><div class="ridecard" aria-live="polite">
+      <div class="lbl">On the water now · ${boatLink(v)}</div>
+      <div class="run">${fmtMin(t.dep)} ${ampm(t.dep)} ${esc(short(t.from))} → ${esc(short(t.to))}</div>
+      <div class="eta">${eta}</div>
+      <span class="sub">${esc(t.remainingKm < 0.3 ? `Arriving at ${short(t.to)}` : `${mi(t.remainingKm)} from ${short(t.to)}`)}${v.sog != null ? ` · ${v.sog.toFixed(1)} kn` : ""} · fix ${esc(ago(v.time))}</span>
+      ${stops}
+      ${ag ? `<span class="sub">Docks at ${gateHtml(ag, true)}</span>` : ""}
+      ${nextTxt ? `<span class="sub">${nextTxt}</span>` : ""}
+      ${routeAlerts.length ? `<span class="sub"><a href="#alerts" class="late">${routeAlerts.length} alert${routeAlerts.length > 1 ? "s" : ""} for this route</a></span>` : ""}
+      </div></li>`;
+  }).join("");
 }
 
 // Tomorrow's timetable: scheduled times only; expected times and vessels come once boats are out.
@@ -403,7 +470,7 @@ function renderTomorrow(route, todayDone, earlierHtml) {
   const card = `<div class="nextcard">
       <div class="lbl">${todayDone ? "No more sailings today. " : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
       <dl>
-        <dt>Scheduled</dt><dd class="big num">${fmtMin(f.dep)}<small>${ampm(f.dep)}</small>${f.gate ? `<span class="sub">from Gate ${esc(f.gate)}</span>` : ""}</dd>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(f.dep)}<small>${ampm(f.dep)}</small>${f.gate ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}</dd>
         <dt>Arrives</dt><dd>${fmtMin(f.arr)} ${ampm(f.arr)}<span class="sub">at ${where(f)}</span></dd>
         <dt>Vessel</dt><dd><span class="mute">Shown once the boats are out ${esc(day.split(",")[0])} morning</span></dd>
       </dl></div>`;
@@ -521,9 +588,10 @@ function drawGate() {
   if (!map) return;
   (gateLayer ||= L.layerGroup().addTo(map)).clearLayers();
   const nb = state.showingTomorrow ? null : state.nextBoat;
-  const tm = nb?.trip.gate && terminalOf(nb.from);
+  const gi = nb?.gate, tm = gi && terminalOf(nb.from);
   if (!tm) return;
-  L.marker(tm.ll, { icon: L.divIcon({ className: "", html: `<span class="gatemk">Gate ${esc(nb.trip.gate)} · ${fmtMin(nb.trip.dep)} ${ampm(nb.trip.dep)}</span>`, iconSize: [0, 0] }), interactive: false, zIndexOffset: 500 }).addTo(gateLayer);
+  const label = gi.gate ? `Gate ${esc(gi.gate)}${gi.guess ? "?" : ""}${gi.was ? ` (not ${esc(gi.was)})` : ""}` : `Gate ${esc(gi.was)} closed`;
+  L.marker(tm.ll, { icon: L.divIcon({ className: "", html: `<span class="gatemk">${label} · ${fmtMin(nb.trip.dep)} ${ampm(nb.trip.dep)}</span>`, iconSize: [0, 0] }), interactive: false, zIndexOffset: 500 }).addTo(gateLayer);
 }
 function boatIcon(v) {
   const moving = (v.sog || 0) > 1;
@@ -545,7 +613,7 @@ function boatDetails(v, linkName) {
   const runs = [];
   const legs = (t) => esc((t.stops?.length > 2 ? t.stops : [t.from, t.to]).map(short).join(" → "));
   if (v.trip) runs.push(`On the <b>${fmtMin(v.trip.dep)} ${ampm(v.trip.dep)}</b> ${legs(v.trip)} (due ${fmtMin(v.trip.arr)} scheduled)`);
-  if (v.next) runs.push(`Next: <b>${fmtMin(v.next.dep)} ${ampm(v.next.dep)}</b> ${legs(v.next)}${v.next.gate ? ` · Gate ${esc(v.next.gate)}` : ""}, ${v.next.depDelay >= 2 ? `leaving ~${fmtMin(v.next.estDep)} (${v.next.depDelay} min late)` : "on time"}`);
+  if (v.next) runs.push(`Next: <b>${fmtMin(v.next.dep)} ${ampm(v.next.dep)}</b> ${legs(v.next)}${v.next.gate ? ` · ${gateHtml(gateInfo(v.next.gate, v.next.from, v, true))}` : ""}, ${v.next.depDelay >= 2 ? `leaving ~${fmtMin(v.next.estDep)} (${v.next.depDelay} min late)` : "on time"}`);
   const raw = [v.sog != null ? `${v.sog.toFixed(1)} kn` : null, v.cog != null ? `course ${Math.round(v.cog)}°` : null, v.heading != null ? `heading ${Math.round(v.heading)}°` : null, ll(v), `fix ${ago(v.time)}`].filter(Boolean).join(" · ");
   const name = linkName ? `<a class="nm boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>` : `<span class="nm">${esc(v.name)}</span>`;
   return `<div class="nm">${name}${nav ? `<small>${esc(nav)}</small>` : ""}</div>

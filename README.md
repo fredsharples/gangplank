@@ -58,6 +58,18 @@ I wrote these from the providers' docs. I couldn't call the live APIs from my sa
 3. **`/api/live`** returns `predictions` from StopMonitoring. If it's empty while boats are running, 511 may not publish real-time data for GF at that moment. The board then shows "Scheduled".
 4. **`/api/vessels`** with MarineTraffic: check the field names in one raw response against `parseMarineTraffic` in `lib.js` (SPEED is in tenths of a knot). With AISstream, docked ferries only report every few minutes, so the list fills in over the first few refreshes. If another vessel shares a GG ferry name, put the real MMSIs in `GG_MMSIS`.
 
+## Boats under way and gate changes
+
+Each boat under way on the selected route gets an **On the water now** card at the top of the board. It shows where the boat is, its estimated arrival and how late it is, ETAs at each stop on multi-stop runs, the gate it docks at, and its next run.
+
+The timetable names a gate for each SF sailing, but gates close. The board decides which gate a sailing really uses from these sources, in order:
+
+1. **The boat itself.** When it's tied up at SF, its AIS position is matched to the nearest gate in the GTFS feed. This needs the feed's gate stops to be at least 30 m apart.
+2. **GG Ferry alerts.** These are checked for closures, e.g. "Gate C is closed ... ferries will depart from Gate B" (`gateNotices` in `lib.js`). If an alert closes a gate but names no replacement, the board shows the gate boats were most recently seen docked at, with a "?".
+3. **`GATE_OVERRIDES`** in `functions/.env`, for closures that 511 doesn't publish: `C>B` means Gate C is closed and boats use B, and plain `C` means Gate C is closed with no set replacement. Separate several with commas.
+
+A changed gate is shown in orange, with the timetable's gate next to it.
+
 ## Editing the page
 
 Edit `public/index.src.html`, then rebuild `public/index.html`. The build inlines Leaflet's CSS:

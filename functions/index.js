@@ -23,6 +23,8 @@ const OPERATOR = defineString("GG_OPERATOR_ID", { default: "GF" }); // 511 opera
 const MARINE_ZONES = defineString("MARINE_ZONES", { default: "PZZ530" }); // SF Bay north of the Bay Bridge: where all GG ferries sail
 const EXTRA_MMSIS = defineString("GG_MMSIS", { default: "" }); // optional comma list to pin vessels
 const VESSEL_TTL = defineString("VESSEL_TTL_SECONDS", { default: "90" });
+// Gate closures to apply whatever the alerts say, e.g. "C>B": Gate C is closed and boats use B.
+const GATE_OVERRIDES = defineString("GATE_OVERRIDES", { default: "" });
 const CONTACT = defineString("NWS_CONTACT", { default: "ggferry-board (contact: you@example.com)" });
 
 const keyOf = (s) => {
@@ -68,6 +70,7 @@ const u511 = (path, params) =>
 
 const gtfs = { data: null, at: 0, pending: null };
 const blockMemory = new Map(); // mmsi -> GTFS block, so docked boats keep the trip chain they were on
+const gatesSeen = {}; // terminal -> { gate: ISO time a GG boat was last seen tied up there } (this instance's memory)
 
 const handlers = {
   async schedule() {
@@ -104,7 +107,7 @@ const handlers = {
     return cached("alerts", 300, async () => {
       const res = await get(u511("servicealerts", { agency: OPERATOR.value(), format: "json" }));
       return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())) };
-    });
+    }).then((r) => ({ ...r, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(r.alerts)] }));
   },
 
   async marine() {
@@ -132,7 +135,8 @@ const handlers = {
     const vessels = sched && gtfs.data
       ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory)
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
-    return { ...raw, vessels, liveWithinMin: L.LIVE_MAX_AGE_MIN };
+    for (const v of vessels) if (v.atGate) (gatesSeen[v.nearest.terminal] ||= {})[v.atGate] = v.time;
+    return { ...raw, vessels, gatesSeen, liveWithinMin: L.LIVE_MAX_AGE_MIN };
   },
 };
 
