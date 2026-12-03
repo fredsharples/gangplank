@@ -44,4 +44,4 @@ gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" --
 gh variable set GCP_WIF_PROVIDER --repo "$REPO" --body "projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/providers/$PROVIDER"
 gh variable set GCP_DEPLOY_SA --repo "$REPO" --body "$SA"
 
-echo "Done. Pushes to main now deploy; run it by hand with: gh workflow run 'Test and deploy' --repo $REPO"
+echo "Done. Pushes to main now deploy; run it by hand with: gh workflow run Deploy --repo $REPO"
