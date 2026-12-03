@@ -114,6 +114,7 @@ details.earlier summary{cursor:pointer;min-height:44px;display:flex;align-items:
 .alert details summary{cursor:pointer;font-size:14px;color:var(--mute);min-height:32px;display:flex;align-items:center}
 footer{padding:20px 16px max(28px,env(safe-area-inset-bottom));color:var(--mute);font-size:13px;max-width:1240px;margin:0 auto;border-top:4px double var(--line)}
 footer a{color:var(--mute)}
+footer .byline{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font:italic 600 14px var(--head)}
 :focus-visible{outline:3px solid var(--orange);outline-offset:2px}
 .spin{animation:spin 1s linear infinite;display:inline-block}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -142,6 +143,7 @@ footer a{color:var(--mute)}
   Schedule, predictions and alerts: 511 SF Bay. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
   Not affiliated with Golden Gate Ferry. Check the <a href="https://www.goldengate.org/ferry/schedules-maps/">official schedule</a> before you travel.
   <div id="updated" class="num" style="margin-top:6px"></div>
+  <div class="byline">By <a href="https://happypath.world">Happy Path</a> · Help: <a href="mailto:hello@happypath.world">hello@happypath.world</a></div>
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
