@@ -58,6 +58,16 @@ I wrote these from the providers' docs. I couldn't call the live APIs from my sa
 3. **`/api/live`** returns `predictions` from StopMonitoring. If it's empty while boats are running, 511 may not publish real-time data for GF at that moment. The board then shows "Scheduled".
 4. **`/api/vessels`** with MarineTraffic: check the field names in one raw response against `parseMarineTraffic` in `lib.js` (SPEED is in tenths of a knot). With AISstream, docked ferries only report every few minutes, so the list fills in over the first few refreshes. If another vessel shares a GG ferry name, put the real MMSIs in `GG_MMSIS`.
 
+## Auto-deploy
+
+`.github/workflows/deploy.yml` runs the tests and then `firebase deploy` on every push to `main`. You can also run it by hand from the Actions tab. One-time setup:
+
+1. **Service account.** In the Google Cloud console for your Firebase project, go to IAM & Admin > Service Accounts and create one, e.g. `github-deploy`. Give it these roles: Firebase Admin, Cloud Functions Admin, Service Account User, Secret Manager Admin, Cloud Scheduler Admin and Artifact Registry Administrator. Then open it, go to Keys > Add key > JSON, and download the key.
+2. **GitHub secret.** In the repo, go to Settings > Secrets and variables > Actions > New repository secret. Name it `FIREBASE_SERVICE_ACCOUNT` and paste the whole JSON key in as the value. Then delete the downloaded file.
+3. **Settings.** On the same page, under the **Variables** tab, add any of the `functions/.env` settings you want to change from `.env.example`. They use the same names, e.g. `GATE_OVERRIDES` = `C>B` and `NWS_CONTACT` = your contact. The API keys stay in Secret Manager as before (`firebase functions:secrets:set`).
+
+The project the workflow deploys to comes from `.firebaserc`.
+
 ## Boats under way and gate changes
 
 Each boat under way on the selected route gets an **On the water now** card at the top of the board. It shows where the boat is, its estimated arrival and how late it is, ETAs at each stop on multi-stop runs, the gate it docks at, and its next run.
