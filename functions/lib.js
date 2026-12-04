@@ -485,6 +485,7 @@ function gateAt(gates, terminal, xy) {
 // boat has run a trip, no other boat can be matched to it (GG often swaps boats between blocks, so
 // the timetable's block isn't always the boat that sails it).
 const RAN_KEEP_MIN = 6 * 60;
+const MAX_MATCH_LATE_MIN = 25; // a boat further behind than this is treated as not on that run
 function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map()) {
   for (const [id, r] of ran) if (now - r.at > RAN_KEEP_MIN * 60000) ran.delete(id);
   const ranByOther = (tripId, mmsi) => { const r = ran.get(tripId); return !!r && r.mmsi !== mmsi; };
@@ -531,6 +532,10 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       if (!p || p.d > 0.8) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
       const behindKm = line.total * f - p.along; // negative = ahead of schedule
+      // Boats repositioning between terminals (no passengers, not in the timetable) follow the same
+      // channels as real runs. A match that would put a boat far behind schedule is almost always one
+      // of those, e.g. a boat leaving Larkspur at 6:30 isn't the 5:45 running 45 minutes late.
+      if (behindKm / (line.total / Math.max(1, t.arr - t.dep)) > MAX_MATCH_LATE_MIN) continue;
       // A fix that fits two runs equally (e.g. both already past their arrival time) belongs to the
       // later one: prefer the run that makes the boat least overdue.
       const overdueMin = Math.max(0, m - t.arr);

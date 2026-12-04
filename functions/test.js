@@ -159,6 +159,12 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const at2 = new Date("2026-11-30T17:55:00Z");
   const [fin] = L.trackVessels(g2b, L.buildSchedule(g2b, at2), [fix({ lat: 37.89, sog: 20, cog: 0, time: at2.toISOString() })], at2);
   assert.equal(fin.trip.tripId, "t3");
+  // A boat just out of S heading north at 9:05 would be t1 (8:00-8:30) about 27 minutes late, more
+  // likely a boat repositioning than a late run: leave it unmatched.
+  const at3 = new Date("2026-11-30T17:05:00Z");
+  const [rep] = L.trackVessels(g2, L.buildSchedule(g2, at3), [fix({ lat: 37.81, sog: 20, cog: 0, time: at3.toISOString() })], at3);
+  assert.equal(rep.state, "underway");
+  assert.equal(rep.trip, null);
 
   // Boat swap: MARIN sails t1 (8:00 S->N), then ties up at N. NAPA, a different boat, is later seen
   // on the same track; t1 is MARIN's, so NAPA mustn't take it over (or inherit its lateness).
