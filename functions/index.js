@@ -163,7 +163,7 @@ async function marineTraffic(key, extra) {
 // can't hold between requests. So the scheduled aisListener below stays connected for most of
 // every 5 minutes during service hours and saves each GG ferry's latest fix to Firestore;
 // /api/vessels just reads that document.
-const FIX_MAX_AGE_MIN = 45;
+const FIX_MAX_AGE_MIN = 6 * 60; // keep each boat's last report this long, so the board can say where it was
 async function storedAisFixes() {
   const snap = await vesselDoc().get();
   const d = snap.exists ? snap.data() : {};

@@ -99,6 +99,7 @@ details.earlier summary{cursor:pointer;min-height:44px;display:flex;align-items:
 .vmk svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
 .vmk span{position:absolute;left:22px;top:12px;white-space:nowrap;font:600 12px var(--text);background:var(--bg);color:var(--ink);padding:1px 6px;border-radius:4px;border:1px solid var(--brass);box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .vmk span i{font-style:normal;font-weight:400;color:var(--mute)}
+.vmk.stale{opacity:.6}.vmk.stale svg{filter:grayscale(1)}
 .gatemk{position:absolute;left:0;top:0;transform:translate(-50%,10px);font:700 12px var(--body);color:#fff;background:var(--orange);border-radius:3px;padding:2px 7px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.35)}
 .term{position:absolute;left:0;top:0;transform:translate(-50%,calc(-100% - 8px));font:italic 700 11px var(--head);color:var(--band-ink);background:var(--band);border-radius:3px;padding:2px 6px;white-space:nowrap}.term::after{content:'';position:absolute;left:50%;bottom:-11px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--band);border:2px solid #fff}
 .alert{padding:12px 14px;border-radius:6px;background:var(--card);margin-bottom:10px;border-left:4px solid var(--mute)}
@@ -252,7 +253,9 @@ function routeBoats() {
   const ids = new Set((r?.directions || []).flatMap((d) => d.trips.map((t) => t.tripId)));
   const vs = state.vessels?.vessels || [];
   if (state.vessels?.provider === "sample") return vs.slice(); // sample boats aren't matched to runs
-  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId));
+  // Boats on its sailings, boats last seen on it, and boats we can't place on any route (always shown,
+  // so every boat's last report is somewhere on the board).
+  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId) || (!v.trip && !v.next && (!v.lastRoute || v.lastRoute === r?.id)));
 }
 const sortedRoutes = (rs) => rs.slice().sort((a, b) => routeRank(a) - routeRank(b) || routeName(a).localeCompare(routeName(b)));
 
@@ -277,7 +280,15 @@ const lateTxt = (d) => (Math.abs(d) < 2 ? "on time" : d > 0 ? `${d} min late` : 
 const NAV = { 0: "under way", 1: "at anchor", 2: "not under command", 3: "restricted", 5: "moored", 8: "sailing" };
 const liveBoats = () => state.vessels?.vessels || [];
 const boatFor = (trip) => liveBoats().find((v) => v.next?.tripId === trip.tripId || v.trip?.tripId === trip.tripId);
+// A boat not heard from lately: moving and silent for 5 min, or tied up and silent for 10. The board
+// still shows it, at its last reported position and time.
+const isStale = (v) => !!v.held || !!v.time && Date.now() - Date.parse(v.time) > ((v.sog || 0) >= 1.5 ? 5 : 10) * 60000;
+const lastReported = (v) => `last reported ${hhmm(v.time)}`;
 function boatWhere(v) {
+  const w = boatWhereNow(v);
+  return isStale(v) ? `${lastReported(v)}: ${w}` : w;
+}
+function boatWhereNow(v) {
   if (v.trip) return `${v.trip.remainingKm < 0.3 ? "arriving at" : `${mi(v.trip.remainingKm)} from`} ${short(v.trip.to)}, due ${fmtMin(v.trip.eta)} ${ampm(v.trip.eta)} (${lateTxt(v.trip.arrDelay)})`;
   if (!v.nearest) return (v.sog || 0) > 1 ? "under way" : "stopped"; // sample data has no server matching
   if (v.state === "docked") return `docked at ${short(v.nearest.terminal)}`;
@@ -425,7 +436,7 @@ function renderBoard() {
       <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
         ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
         ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(short(nx.to))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
-      <div class="st"><span class="in">Under way</span><span class="sub">${b.held ? "last seen" : "fix"} ${esc(ago(b.time))}</span></div></li>`;
+      <div class="st"><span class="in">Under way</span><span class="sub">${esc(isStale(b) ? lastReported(b) : `fix ${ago(b.time)}`)}</span></div></li>`;
   };
   const row = (r) => {
     const { t, p } = r, v = vessel(r);
@@ -493,7 +504,8 @@ function renderChips() {
   other.forEach((m) => c.push(`<a class="chip warn" href="#marine">${esc(m.event)}</a>`));
   if (state.marine && !marine.length) c.push(`<a class="chip" href="#marine"><span class="dot"></span>No marine advisories ${state.showingTomorrow ? "tomorrow" : "during sailings"}</a>`);
   const vs = routeBoats();
-  c.push(`<a class="chip" href="#vessels">${vs.filter((v) => v.state === "underway").length} under way · ${vs.length} live</a>`);
+  const fresh = vs.filter((v) => !isStale(v));
+  c.push(`<a class="chip" href="#vessels">${fresh.filter((v) => v.state === "underway").length} under way · ${fresh.length} live${vs.length > fresh.length ? ` · ${vs.length - fresh.length} last reported earlier` : ""}</a>`);
   $("chips").innerHTML = c.join("");
 }
 
@@ -598,7 +610,7 @@ function boatIcon(v) {
   const rot = v.heading ?? v.cog ?? 0;
   const shape = moving ? `<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange);stroke:var(--bg)" stroke-width="1.5"/>` : `<circle cx="10" cy="10" r="6" style="fill:var(--band);stroke:var(--brass)" stroke-width="2"/>`;
   return L.divIcon({ className: "", iconSize: [20, 20], iconAnchor: [10, 10],
-    html: `<div class="vmk"><svg width="20" height="20" viewBox="0 0 20 20" style="transform:rotate(${moving ? rot : 0}deg)">${shape}</svg><span>${esc(v.name)}${v.trip ? ` <i>→ ${esc(short(v.trip.to))} ${esc(fmtMin(v.trip.eta))}${v.trip.arrDelay >= 2 ? ` · ${v.trip.arrDelay} late` : ""}</i>` : ""}</span></div>` });
+    html: `<div class="vmk${isStale(v) ? " stale" : ""}"><svg width="20" height="20" viewBox="0 0 20 20" style="transform:rotate(${moving ? rot : 0}deg)">${shape}</svg><span>${esc(v.name)}${v.trip ? ` <i>→ ${esc(short(v.trip.to))} ${esc(fmtMin(v.trip.eta))}${v.trip.arrDelay >= 2 ? ` · ${v.trip.arrDelay} late` : ""}</i>` : ""}${isStale(v) ? ` <i>· ${esc(hhmm(v.time))}</i>` : ""}</span></div>` });
 }
 const markers = new Map();
 // The map popup says only where the boat is headed; the list below the map has the rest.
@@ -614,7 +626,7 @@ function boatDetails(v, linkName) {
   const legs = (t) => esc((t.stops?.length > 2 ? t.stops : [t.from, t.to]).map(short).join(" → "));
   if (v.trip) runs.push(`On the <b>${fmtMin(v.trip.dep)} ${ampm(v.trip.dep)}</b> ${legs(v.trip)} (due ${fmtMin(v.trip.arr)} scheduled)`);
   if (v.next) runs.push(`Next: <b>${fmtMin(v.next.dep)} ${ampm(v.next.dep)}</b> ${legs(v.next)}${v.next.gate ? ` · ${gateHtml(gateInfo(v.next.gate, v.next.from, v, true))}` : ""}, ${v.next.depDelay >= 2 ? `leaving ~${fmtMin(v.next.estDep)} (${v.next.depDelay} min late)` : "on time"}`);
-  const raw = [v.sog != null ? `${v.sog.toFixed(1)} kn` : null, v.cog != null ? `course ${Math.round(v.cog)}°` : null, v.heading != null ? `heading ${Math.round(v.heading)}°` : null, ll(v), `fix ${ago(v.time)}`].filter(Boolean).join(" · ");
+  const raw = [v.sog != null ? `${v.sog.toFixed(1)} kn` : null, v.cog != null ? `course ${Math.round(v.cog)}°` : null, v.heading != null ? `heading ${Math.round(v.heading)}°` : null, ll(v), isStale(v) ? `${lastReported(v)} (${ago(v.time)})` : `fix ${ago(v.time)}`].filter(Boolean).join(" · ");
   const name = linkName ? `<a class="nm boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>` : `<span class="nm">${esc(v.name)}</span>`;
   return `<div class="nm">${name}${nav ? `<small>${esc(nav)}</small>` : ""}</div>
     <div class="sub"><b>${esc(boatWhere(v).replace(/^./, (c) => c.toUpperCase()))}</b></div>
@@ -623,7 +635,7 @@ function boatDetails(v, linkName) {
 }
 function renderVessels() {
   const vd = state.vessels;
-  const vs = routeBoats().sort((a, b) => (b.sog || 0) - (a.sog || 0));
+  const vs = routeBoats().sort((a, b) => isStale(a) - isStale(b) || (b.sog || 0) - (a.sog || 0)); // live boats first
   $("vprov").textContent = (vd?.provider ? `via ${vd.provider}` : "") + (vd?.held ? ` · ${vd.held} from last known position` : "");
   $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? vd.provider : "AIS";
   initMap();
@@ -638,7 +650,7 @@ function renderVessels() {
     const moving = v.state === "underway";
     return `<li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${moving ? '<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange)"/>' : '<circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="3"/>'}</svg>
       <div>${boatDetails(v, true)}</div></li>`;
-  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries reporting a live position (last ${state.vessels?.liveWithinMin || 10} min) right now.</span></li>`;
+  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries have reported a position in the last few hours.</span></li>`;
 }
 
 function render() {

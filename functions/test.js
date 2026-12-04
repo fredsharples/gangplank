@@ -114,6 +114,18 @@ assert.equal(st.known["333"], "MARIN");
 assert.equal(L.applyAisMessage(st, pos(333, "", 37.8)), true);
 assert.equal(L.applyAisMessage(st, pos(444, "", 37.8), ["444"]), true, "pinned MMSI");
 assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
+// Stops and departures: a stopped fix records where; the first moving fix after it records when.
+{
+  const sd = { known: { "555": "NAPA" }, fixes: {} };
+  const at = (sog, t) => ({ MessageType: "PositionReport", MetaData: { MMSI: 555, ShipName: "", latitude: 37.9, longitude: -122.4, time_utc: `2026-11-30 ${t} +0000 UTC` },
+    Message: { PositionReport: { Sog: sog, Cog: 180, TrueHeading: 511, Latitude: 37.9, Longitude: -122.4 } } });
+  L.applyAisMessage(sd, at(0, "15:00:00"));
+  assert.equal(sd.fixes["555"].stopAt.time, "2026-11-30T15:00:00.000Z");
+  L.applyAisMessage(sd, at(12, "15:02:00"));
+  L.applyAisMessage(sd, at(15, "15:04:00"));
+  assert.equal(sd.fixes["555"].movingSince, "2026-11-30T15:02:00.000Z");
+  assert.equal(sd.fixes["555"].stopAt.time, "2026-11-30T15:00:00.000Z");
+}
 
 // ---- trackVessels: straight shape S(37.80,-122.40) -> N(37.90,-122.40), ~11 km, 30 min, block B ----
 {
@@ -140,10 +152,13 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(late.next.depDelay, 1);
   // Heading the wrong way for t1 -> not matched to t1 (t2 hasn't started; nothing else fits).
   assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 180 })], at)[0].trip, null);
-  // Docked at Sausalito -> next departure from there; stale fixes dropped.
+  // Docked at Sausalito -> next departure from there. A fix older than 10 min is kept (the board
+  // shows where the boat last reported) but isn't matched to a sailing.
   const memory = new Map();
   const out = L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0 }), fix({ mmsi: "2", lat: 37.85, sog: 20, time: new Date(at - 11 * 60000).toISOString() })], at, memory);
-  assert.equal(out.length, 1, "fix older than 10 min dropped");
+  assert.equal(out.length, 2, "old fix kept as last reported");
+  assert.equal(out[1].stale, true);
+  assert.equal(out[1].trip, null);
   assert.equal(out[0].state, "docked");
   assert.equal(out[0].nearest.terminal, "Sausalito");
   assert.equal(out[0].next.tripId, "t2");
@@ -152,6 +167,19 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   // Still tied up 3 min after departure time -> departing late.
   const later = new Date("2026-11-30T16:43:00Z");
   assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0, time: later.toISOString() })], later)[0].next.depDelay, 4);
+  // Left S at 7:55, five minutes before t1's 8:00 departure: GG boats don't leave early, so it's
+  // not t1 (e.g. a boat repositioning along the same channel).
+  const leftAt = (hhmm) => new Date(`2026-11-30T${hhmm}:00-08:00`).toISOString();
+  const departing = (moving) => fix({ lat: 37.85, sog: 20, cog: 0, stopAt: { lat: 37.80, lon: -122.40, time: leftAt("07:54") }, movingSince: leftAt(moving) });
+  assert.equal(L.trackVessels(g2, s2, [departing("07:55")], at)[0].trip, null, "left before departure time");
+  assert.equal(L.trackVessels(g2, s2, [departing("08:05")], at)[0].trip.tripId, "t1", "left late: still t1");
+  // Pulled away from N (t1's destination), so it can't be on t1.
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, stopAt: { lat: 37.90, lon: -122.40, time: leftAt("08:14") }, movingSince: leftAt("08:15") })], at)[0].trip, null, "left from the wrong terminal");
+  // ETA counts from when the position was reported: the same fix 3 min old arrives 3 min sooner.
+  const [old3] = L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 3 * 60000).toISOString() })], at);
+  assert.equal(old3.trip.eta, 8 * 60 + 33);
+  assert.equal(old3.stale, false);
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 6 * 60000).toISOString() })], at)[0].stale, true, "moving boat not heard for 6 min");
   // Two northbound runs both past arrival (9:35 and 9:50) and a boat still short of Sausalito at
   // 9:55: it's finishing the later run, not the earlier one very late.
   const g2b = { ...g2, trips: [...g2.trips, { route_id: "R", service_id: "WK", trip_id: "tx", direction_id: "0", shape_id: "up", block_id: "C" }],

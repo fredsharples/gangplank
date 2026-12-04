@@ -416,6 +416,14 @@ function applyAisMessage(state, msg, extra = []) {
   if (v.name && isGgVessel(v.name, v.mmsi, extra)) state.known[v.mmsi] = v.name;
   if (!(v.mmsi in state.known) && !extra.includes(v.mmsi)) return false;
   v.name ||= state.known[v.mmsi] || "";
+  // Remember where the boat last stopped and when it started moving again, so the tracker can
+  // tell which terminal a boat left from and whether it left before a sailing's departure time.
+  const prev = state.fixes[v.mmsi];
+  if ((v.sog ?? 0) < MOVING_KN) v.stopAt = { lat: v.lat, lon: v.lon, time: v.time };
+  else {
+    v.stopAt = prev?.stopAt || null;
+    v.movingSince = prev && (prev.sog ?? 0) >= MOVING_KN && prev.movingSince ? prev.movingSince : v.time;
+  }
   state.fixes[v.mmsi] = v;
   return true;
 }
@@ -425,7 +433,9 @@ function applyAisMessage(state, msg, extra = []) {
 // its course), estimates arrival from distance left along the shape and its speed, then follows
 // the GTFS block to the boat's next departure. 511 publishes no GF real-time, so this is the
 // only lateness signal there is.
-const LIVE_MAX_AGE_MIN = 10; // older fixes are dropped: the board shows live boats only
+const LIVE_MAX_AGE_MIN = 10; // older fixes aren't matched to sailings; the board shows them as last reported
+const STALE_UNDERWAY_MIN = 5; // a moving boat not heard for this long is shown as "last reported"
+const MOVING_KN = 1.5;
 const DOCKING_MIN = 2;       // slowing down and tying up after the last cruising-speed stretch
 const TURNAROUND_MIN = 5;    // minimum time at the dock between arrival and the next departure
 const LAT0 = 37.85;
@@ -510,15 +520,33 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   const nowFor = (t) => (t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes); // after-midnight trips
   const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate, arrGate: t.arrGate, gates: t.gates });
 
-  const live = vessels
-    .filter((v) => v.time && now - Date.parse(v.time) <= LIVE_MAX_AGE_MIN * 60000)
+  const nearestTerminal = (xy) => Object.entries(terminals).map(([n, t]) => [n, Math.hypot(t[0] - xy[0], t[1] - xy[1])]).sort((a, b) => a[1] - b[1])[0] || [null, Infinity];
+  const all = vessels
+    .filter((v) => v.time && Number.isFinite(Date.parse(v.time)))
     .map((v) => {
       const xy = toXY(v.lat, v.lon);
-      const [terminal, km] = Object.entries(terminals).map(([n, t]) => [n, Math.hypot(t[0] - xy[0], t[1] - xy[1])]).sort((a, b) => a[1] - b[1])[0] || [null, Infinity];
+      const [terminal, km] = nearestTerminal(xy);
       const sog = v.sog ?? 0;
-      return { ...v, xy, ageSec: Math.max(0, Math.round((now - Date.parse(v.time)) / 1000)), nearest: { terminal, km: Math.round(km * 100) / 100 },
-        state: sog < 1.5 && km < 0.5 ? "docked" : sog < 1.5 ? "stopped" : "underway", trip: null, next: null };
+      const ageSec = Math.max(0, Math.round((now - Date.parse(v.time)) / 1000));
+      const state = sog < MOVING_KN && km < 0.5 ? "docked" : sog < MOVING_KN ? "stopped" : "underway";
+      // The terminal it last pulled away from, and the latest it can have left (its first moving fix).
+      let departed = null;
+      if (v.stopAt && v.movingSince && now - Date.parse(v.stopAt.time) < 90 * 60000) {
+        const [dt, dkm] = nearestTerminal(toXY(v.stopAt.lat, v.stopAt.lon));
+        if (dkm < 0.5) departed = { terminal: dt, agoMin: (now - Date.parse(v.movingSince)) / 60000 };
+      }
+      return { ...v, xy, ageSec, stale: ageSec > (state === "underway" ? STALE_UNDERWAY_MIN : LIVE_MAX_AGE_MIN) * 60,
+        nearest: { terminal, km: Math.round(km * 100) / 100 }, state, departed, trip: null, next: null };
     });
+  const live = all.filter((v) => v.ageSec <= LIVE_MAX_AGE_MIN * 60);
+  // A boat that pulled away from a terminal can only be on a sailing that leaves that terminal,
+  // and not before its departure time (GG boats don't leave early).
+  const leftConsistent = (v, t, m) => {
+    if (!v.departed) return true;
+    const k = t.stops.indexOf(v.departed.terminal);
+    if (k < 0 || k === t.stops.length - 1) return false;
+    return m - v.departed.agoMin >= t.times[k][1] - 1;
+  };
 
   // 1. Boats under way -> the trip they are on. Best (closest, on-course, plausible timing) first.
   const cands = [];
@@ -527,7 +555,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const course = v.cog ?? v.heading;
     for (const t of trips) {
       const m = nowFor(t), line = lines[t.shape];
-      if (!line || m < t.dep - 10 || m > t.arr + 60 || ranByOther(t.tripId, v.mmsi)) continue;
+      if (!line || m < t.dep - 10 || m > t.arr + 60 || ranByOther(t.tripId, v.mmsi) || !leftConsistent(v, t, m)) continue;
       const p = project(line, v.xy, 0, course != null && v.sog >= 3 ? course : null);
       if (!p || p.d > 0.8) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
@@ -559,7 +587,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       alongs.push(k === nStops - 1 || !xy ? (k === nStops - 1 ? line.total : alongs[k - 1]) : (project(line, xy, alongs[k - 1])?.along ?? alongs[k - 1]));
     }
     const stopEtas = [];
-    let clock = m, at = p.along;
+    let clock = m - v.ageSec / 60, at = p.along; // the position is from the fix, so count from then
     for (let k = 0; k < nStops; k++) {
       const [sArr, sDep] = t.times[k];
       if (k < nStops - 1 && alongs[k] <= p.along + 0.05) { stopEtas.push({ name: t.stops[k], arr: sArr, dep: sDep, passed: true, eta: null, km: 0 }); continue; }
@@ -604,11 +632,17 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
     if (n.block) memory.set(v.mmsi, n.block);
   }
-  return live.map(({ xy, ...v }) => v);
+  // Boats with no sailing now: the route they were last on, so the board can still show them there.
+  for (const v of all) {
+    if (v.trip || v.next) continue;
+    const b = memory.get(v.mmsi);
+    v.lastRoute = (b && byBlock[b]?.[0]?.route) || null;
+  }
+  return all.map(({ xy, departed, ...v }) => v);
 }
 
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN,
+  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN,
 };
