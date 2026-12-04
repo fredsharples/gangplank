@@ -86,6 +86,8 @@ h3.later{font:italic 700 15px var(--head);color:var(--mute);margin:4px 0 0}
 .dep.next .t{color:var(--orange)}
 .late{color:var(--orange)}.ontime{color:var(--ok)}.cx{color:var(--orange);text-decoration:line-through}
 .dep.gone{opacity:.45}
+.busb{display:inline-block;font:700 11px/1.5 var(--text);letter-spacing:.06em;text-transform:uppercase;background:var(--orange);color:#fff;border-radius:3px;padding:0 6px;margin-right:6px;vertical-align:2px}
+.dep.bus .exp{color:var(--orange)}.dep .mid a{color:inherit}
 details.earlier summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--mute);font-size:14px}
 .empty{padding:18px;border-radius:8px;background:var(--card);color:var(--mute);font-style:italic}
 #map{height:min(58vh,440px);border-radius:6px;background:var(--water);overflow:hidden;z-index:1;border:1px solid var(--brass);box-shadow:0 0 0 4px var(--card),0 0 0 5px var(--line)}
@@ -224,7 +226,7 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"])
     const v = r.value;
     if (p === "schedule") state.schedule = v;
     if (p === "live") state.live = v.predictions || [];
-    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [];
+    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [], state.buses = v.buses || {};
     if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
     if (p === "vessels") state.vessels = holdVessels(v);
   });
@@ -361,7 +363,16 @@ function forecasts() {
   return map;
 }
 
+// Sailings Golden Gate has replaced with buses, as its rider alerts list them (server reads them;
+// nothing here is guessed). ymd: the service day shown, default today.
+const busFor = (t, ymd) => state.buses?.[ymd || state.schedule?.serviceDate]?.[t.tripId] || null;
+const busBadge = `<span class="busb">Bus</span>`;
+function busLine(b) {
+  const bits = [b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
+  return bits.join(" · ");
+}
 function predictionFor(trip, dir) {
+  if (busFor(trip)) return null; // a bus: no boat to track
   const ps = state.live.filter((p) => p.tripId === trip.tripId);
   const p = ps.find((x) => x.stopId === (trip.fromStop || dir.fromStop)) || ps[0];
   if (!p) {
@@ -439,7 +450,11 @@ function renderBoard() {
       <div class="st"><span class="in">Under way</span><span class="sub">${esc(isStale(b) ? lastReported(b) : `fix ${ago(b.time)}`)}</span></div></li>`;
   };
   const row = (r) => {
-    const { t, p } = r, v = vessel(r);
+    const { t, p } = r, v = vessel(r), bus = busFor(t);
+    if (bus) return `<li class="dep bus${r.gone ? " gone" : ""}">
+      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
+      <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${where(t)}${busLine(bus) ? ` · ${busLine(bus)}` : ""}</div>
+      <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
     return `<li class="dep${r.gone ? " gone" : ""}">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
       <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t, p?.boat)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span>${arrGate(t)?.was ? ` at ${gateHtml(arrGate(t))}` : ""}</div>
@@ -448,8 +463,16 @@ function renderBoard() {
   const earlierHtml = past.length ? `<details class="earlier"><summary>Earlier today (${past.length})</summary><ol class="board">${past.map(row).join("")}</ol></details>` : "";
   if (showTomorrow) return renderTomorrow(route, todayDone, earlierHtml);
   const first = upcoming[0];
-  if (first) state.nextBoat = { trip: first.t, from: dir.from, gate: depGate(first.t, first.p?.boat) };
-  const card = first ? `<div class="nextcard" aria-live="polite">
+  const firstBus = first && busFor(first.t);
+  if (first && !firstBus) state.nextBoat = { trip: first.t, from: dir.from, gate: depGate(first.t, first.p?.boat) };
+  const nextFerry = firstBus && upcoming.find((r) => !busFor(r.t));
+  const card = firstBus ? `<div class="nextcard" aria-live="polite">
+      <div class="lbl">Next departure from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
+      <dl>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small></dd>
+        <dt>Vessel</dt><dd><span class="late">${busBadge}Golden Gate bus, not a ferry</span><span class="sub">Golden Gate has replaced this sailing with a bus${busLine(firstBus) ? `: ${busLine(firstBus)}` : "."}</span></dd>
+        <dt>Leaves</dt><dd>${inTxt(first).replace(/^in /, "in ")}${nextFerry ? `<span class="sub">Next ferry: ${fmtMin(nextFerry.t.dep)} ${ampm(nextFerry.t.dep)}</span>` : ""}</dd>
+      </dl></div>` : first ? `<div class="nextcard" aria-live="polite">
       <div class="lbl">Next boat from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
       <dl>
         <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from ${gateHtml(depGate(first.t, first.p?.boat), true)}</span>` : ""}</dd>
@@ -477,15 +500,19 @@ function renderTomorrow(route, todayDone, earlierHtml) {
     return;
   }
   const f = d.trips[0];
+  const bus = (t) => busFor(t, tm.serviceDate);
   const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
   const card = `<div class="nextcard">
       <div class="lbl">${todayDone ? "No more sailings today. " : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
       <dl>
-        <dt>Scheduled</dt><dd class="big num">${fmtMin(f.dep)}<small>${ampm(f.dep)}</small>${f.gate ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}</dd>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(f.dep)}<small>${ampm(f.dep)}</small>${f.gate && !bus(f) ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}</dd>
         <dt>Arrives</dt><dd>${fmtMin(f.arr)} ${ampm(f.arr)}<span class="sub">at ${where(f)}</span></dd>
-        <dt>Vessel</dt><dd><span class="mute">Shown once the boats are out ${esc(day.split(",")[0])} morning</span></dd>
+        <dt>Vessel</dt><dd>${bus(f) ? `<span class="late">${busBadge}Golden Gate bus, not a ferry</span><span class="sub">${busLine(bus(f)) || "Golden Gate has replaced this sailing with a bus."}</span>` : `<span class="mute">Shown once the boats are out ${esc(day.split(",")[0])} morning</span>`}</dd>
       </dl></div>`;
-  const row = (t) => `<li class="dep">
+  const row = (t) => bus(t) ? `<li class="dep bus">
+      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
+      <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${where(t)}${busLine(bus(t)) ? ` · ${busLine(bus(t))}` : ""}</div>
+      <div class="st"></div></li>` : `<li class="dep">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
       <div class="mid"><div class="exp"><span class="mute">Scheduled</span></div>${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr)}</span></div>
       <div class="st"></div></li>`;

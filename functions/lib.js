@@ -428,6 +428,70 @@ function applyAisMessage(state, msg, extra = []) {
   return true;
 }
 
+// ---------- Golden Gate rider alerts: ferry sailings replaced by buses ----------
+// 511 doesn't say which sailings become buses. Golden Gate's Service Alerts page
+// (goldengate.org/service-alerts/) links rider alerts it emails out through GovDelivery, and a
+// bus-replacement one lists every sailing as "5:45 AM via bus" or "6:30 AM via ferry" under route
+// headings like "Larkspur - San Francisco". We only act on sailings a bulletin names as a bus.
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+function htmlLines(html) {
+  return String(html || "")
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d|td|span|strong|b|a)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITIES[e.toLowerCase()] ?? m)
+    .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+// Rider-alert bulletin links on goldengate.org's Service Alerts page.
+function bulletinLinks(html) {
+  const re = /https:\/\/content\.govdelivery\.com\/accounts\/CAGOLDEN\/bulletins\/[0-9a-z]+/gi;
+  return [...new Set(String(html || "").match(re) || [])];
+}
+// -> { month, day, sailings: [{ from, to, dep, mode }], pickups: [{ terminal, at }], maxMin } or null.
+// terminals: known terminal names, to read "Bus pickup location in San Francisco Embarcadero & Washington".
+function parseBusBulletin(html, terminals = []) {
+  const lines = htmlLines(html);
+  const dateLine = lines.find((l) => /rider alert/i.test(l) && !/sent this bulletin/i.test(l) && /\b\d{1,2}\/\d{1,2}\b/.test(l));
+  const dm = dateLine && dateLine.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+  if (!dm) return null; // no date, no way to know which day it means: ignore it
+  const sailings = [];
+  let route = null;
+  for (const l of lines) {
+    const head = l.match(/^([A-Za-z][A-Za-z .']*?)\s+[-\u2013\u2014]\s+([A-Za-z][A-Za-z .']*?)$/);
+    if (head) { route = { from: head[1].trim(), to: head[2].trim() }; continue; }
+    const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(?:via|by)\s+(bus|ferry)\b/i);
+    if (t && route) sailings.push({ ...route, dep: (+t[1] % 12 + (t[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +t[2], mode: t[4].toLowerCase() });
+  }
+  const pickups = [];
+  for (const l of lines) {
+    const p = l.match(/bus pick-?up(?: location)?\s+(?:in|at)\s+(.+)$/i);
+    if (!p) continue;
+    const term = terminals.find((n) => p[1].toLowerCase().startsWith(n.toLowerCase()));
+    pickups.push(term ? { terminal: term, at: p[1].slice(term.length).replace(/^[\s:,-]+/, "") } : { terminal: null, at: p[1] });
+  }
+  const mm = lines.join(" ").match(/up to (\d+) minutes/i);
+  return { month: +dm[1], day: +dm[2], sailings, pickups, maxMin: mm ? +mm[1] : null };
+}
+// Bus sailings for one built schedule: tripId -> { from, to, dep, pickup, maxMin, url }.
+function busReplacements(schedule, bulletins) {
+  const out = {};
+  if (!schedule) return out;
+  const month = +schedule.serviceDate.slice(4, 6), day = +schedule.serviceDate.slice(6, 8);
+  const norm = (n) => terminalName(n).toLowerCase();
+  for (const b of bulletins) {
+    if (b.month !== month || b.day !== day) continue;
+    for (const s of b.sailings) {
+      if (s.mode !== "bus") continue;
+      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
+        if (t.dep !== s.dep || norm(d.from) !== norm(s.from) || norm(t.stops.at(-1)) !== norm(s.to)) continue;
+        const pickup = b.pickups.find((p) => p.terminal && norm(p.terminal) === norm(d.from));
+        out[t.tripId] = { from: d.from, to: t.stops.at(-1), dep: t.dep, pickup: pickup ? pickup.at : null, maxMin: b.maxMin, url: b.url || null };
+      }
+    }
+  }
+  return out;
+}
+
 // ---------- live vessels against the schedule ----------
 // Matches each live boat to the trip it is running (by its position on the trip's GTFS shape and
 // its course), estimates arrival from distance left along the shape and its speed, then follows
@@ -496,7 +560,8 @@ function gateAt(gates, terminal, xy) {
 // the timetable's block isn't always the boat that sails it).
 const RAN_KEEP_MIN = 6 * 60;
 const MAX_MATCH_LATE_MIN = 25; // a boat further behind than this is treated as not on that run
-function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map()) {
+// skip: tripIds no boat can be on (sailings Golden Gate has replaced with buses).
+function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map(), skip = new Set()) {
   for (const [id, r] of ran) if (now - r.at > RAN_KEEP_MIN * 60000) ran.delete(id);
   const ranByOther = (tripId, mmsi) => { const r = ran.get(tripId); return !!r && r.mmsi !== mmsi; };
   const { minutes } = pacificNow(now);
@@ -512,7 +577,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       gates: f.gates || [], arrGate: (f.gates || []).at(-1) ?? null,
       dep: f.times[0][1], arr: f.times[f.times.length - 1][0], from: f.stops[0], to: f.stops[f.stops.length - 1] });
   }
-  const trips = [...whole.values()];
+  const trips = [...whole.values()].filter((t) => !skip.has(t.tripId));
   const byBlock = {};
   for (const t of trips) if (t.block) (byBlock[t.block] ||= []).push(t);
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
@@ -644,5 +709,5 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN,
+  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
 };

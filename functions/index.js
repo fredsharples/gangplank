@@ -105,10 +105,11 @@ const handlers = {
   },
 
   async alerts() {
-    return cached("alerts", 300, async () => {
+    const r = await cached("alerts", 300, async () => {
       const res = await get(u511("servicealerts", { agency: OPERATOR.value(), format: "json" }));
       return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())) };
-    }).then((r) => ({ ...r, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(r.alerts)] }));
+    });
+    return { ...r, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(r.alerts)], buses: await busSailings() };
   },
 
   async marine() {
@@ -134,13 +135,40 @@ const handlers = {
     let sched = null;
     try { sched = await handlers.schedule(); } catch (err) { console.error("vessels: schedule", err); }
     const vessels = sched && gtfs.data
-      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory, tripsRun)
+      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set(Object.keys((await busSailings())[sched.serviceDate] || {})))
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
     for (const v of vessels) if (v.atGate) (gatesSeen[v.nearest.terminal] ||= {})[v.atGate] = v.time;
     const ran = Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name || r.mmsi]));
     return { ...raw, vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN };
   },
 };
+
+// Sailings Golden Gate has replaced with buses, read from the rider alerts linked on its Service
+// Alerts page (511 doesn't publish them). -> { [serviceDate]: { tripId: { from, to, dep, pickup, maxMin, url } } }
+// for today and tomorrow. Any failure leaves the timetable as it is: we never guess a bus.
+const GG_ALERTS_PAGE = "https://www.goldengate.org/service-alerts/";
+const WEB_HEADERS = { "User-Agent": "gangplank-board (+https://gangplank.io)" };
+async function busSailings() {
+  try {
+    const sched = await handlers.schedule();
+    const names = [...new Set(sched.routes.flatMap((r) => r.directions.flatMap((d) => [d.from, d.to])))];
+    const { bulletins } = await cached("bulletins", 600, async () => {
+      const page = await get(GG_ALERTS_PAGE, { headers: WEB_HEADERS, timeout: 15000 });
+      const out = [];
+      for (const url of L.bulletinLinks(await page.text()).slice(0, 8)) {
+        try {
+          const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);
+          if (b && b.sailings.some((s) => s.mode === "bus")) out.push({ ...b, url });
+        } catch (err) { console.error("bulletin", url, err); }
+      }
+      return { bulletins: out };
+    });
+    return Object.fromEntries([sched, sched.tomorrow].map((s) => [s.serviceDate, L.busReplacements(s, bulletins)]));
+  } catch (err) {
+    console.error("busSailings", err);
+    return {};
+  }
+}
 
 // MarineTraffic "Vessel Positions of a Static Fleet" (PS06). Add the GG ferries to a fleet in
 // your MarineTraffic account; the API key is tied to that fleet. Falls back to per-vessel PS07

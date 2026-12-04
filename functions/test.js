@@ -316,4 +316,36 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");
 
+
+// ---- Golden Gate rider-alert bulletins: sailings replaced by buses ----
+{
+  const page = `<a href="https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/4350314?reqfrom=share">here</a>
+    <a href="https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/4350314">again</a>`;
+  assert.deepEqual(L.bulletinLinks(page), ["https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/4350314"]);
+  const html = `<h1>Rider Alert Friday 12/4 GGFerry Larkspur Service Disruptions</h1>
+    <p>Golden Gate Bridge District sent this bulletin at 12/03/2026 06:46 PM PST</p>
+    <p>Bus trips can take up to 55 minutes<br>and can accommodate up to three bikes.</p>
+    <p><strong>Larkspur - San Francisco</strong><br>5:45 AM via bus<br>6:30 AM via ferry<br>2:10 PM via bus</p>
+    <p><strong>San Francisco &#8211; Larkspur</strong><br>6:30 AM via bus<br>12:35 PM via ferry</p>
+    <p>Bus pickup location in San Francisco Embarcadero &amp; Washington</p>`;
+  const b = L.parseBusBulletin(html, ["San Francisco", "Larkspur"]);
+  assert.equal(b.month, 12); assert.equal(b.day, 4); assert.equal(b.maxMin, 55);
+  assert.deepEqual(b.sailings, [
+    { from: "Larkspur", to: "San Francisco", dep: 345, mode: "bus" }, { from: "Larkspur", to: "San Francisco", dep: 390, mode: "ferry" },
+    { from: "Larkspur", to: "San Francisco", dep: 850, mode: "bus" }, { from: "San Francisco", to: "Larkspur", dep: 390, mode: "bus" },
+    { from: "San Francisco", to: "Larkspur", dep: 755, mode: "ferry" }]);
+  assert.deepEqual(b.pickups, [{ terminal: "San Francisco", at: "Embarcadero & Washington" }]);
+  assert.equal(L.parseBusBulletin("<p>Rider alert: ferries are running</p>"), null, "no date: ignored");
+  // Matched to the timetable only on the bulletin's date, and only the sailings it calls buses.
+  const trip = (tripId, dep, to) => ({ tripId, dep, stops: [null, to] });
+  const sched = (ymd) => ({ serviceDate: ymd, routes: [{ directions: [
+    { from: "Larkspur", trips: [trip("a", 345, "San Francisco"), trip("b", 390, "San Francisco")] },
+    { from: "San Francisco", trips: [trip("c", 390, "Larkspur"), trip("d", 435, "Larkspur")] }] }] });
+  const r = L.busReplacements(sched("20261204"), [{ ...b, url: "u" }]);
+  assert.deepEqual(Object.keys(r).sort(), ["a", "c"]);
+  assert.equal(r.c.pickup, "Embarcadero & Washington");
+  assert.equal(r.a.pickup, null);
+  assert.deepEqual(L.busReplacements(sched("20261205"), [b]), {}, "other days untouched");
+}
+
 console.log("all tests passed");
