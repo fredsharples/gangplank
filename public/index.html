@@ -38,7 +38,9 @@ h1{margin:0;font:italic 700 17px/1.1 var(--head);color:var(--brass);letter-spaci
 .routes::-webkit-scrollbar{display:none}
 .routes button{flex:none;min-height:42px;padding:4px 16px;border-radius:21px;border:1px solid rgba(184,149,90,.55);background:transparent;color:var(--band-ink);font:700 18px/1 var(--head);white-space:nowrap;cursor:pointer}
 .routes button[aria-pressed=true]{background:var(--band-ink);color:var(--band);border-color:var(--band-ink)}
-.refresh{flex:none;min-width:44px;height:44px;border-radius:22px;border:1px solid var(--brass);background:transparent;color:var(--band-ink);padding:0 14px;cursor:pointer;font-size:14px}
+.refresh{flex:none;display:inline-flex;align-items:center;gap:8px;min-width:44px;height:44px;border-radius:22px;border:1px solid var(--brass);background:transparent;color:var(--band-ink);padding:0 16px 0 12px;cursor:pointer;font:600 14px var(--body)}
+.refresh .ri{display:block;flex:none}
+@media(max-width:420px){.refresh .rw{display:none}}
 .seg{display:grid;grid-template-columns:1fr 1fr;margin-top:10px;background:rgba(239,228,200,.1);border:1px solid rgba(184,149,90,.45);border-radius:10px;padding:3px}
 .seg button{min-height:44px;border:0;border-radius:7px;background:transparent;color:var(--band-ink);font-weight:600;cursor:pointer;padding:4px 8px;line-height:1.15}
 .seg button[aria-pressed=true]{background:var(--band-ink);color:var(--band)}
@@ -121,7 +123,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <header>
   <div class="hrow">
     <h1>Golden Gate Ferry</h1>
-    <button id="refresh" class="refresh" aria-label="Refresh now">↻</button>
+    <button id="refresh" class="refresh" title="Refresh now"><svg class="ri" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg><span class="rt"><span class="rw">Updated </span><span id="updated" class="num">…</span></span></button>
   </div>
   <nav class="routes" id="routes" aria-label="Route"></nav>
   <div class="seg" id="dirs" role="group" aria-label="Direction"></div>
@@ -137,7 +139,6 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <footer>
   Schedule, predictions and alerts: 511 SF Bay. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
   Not affiliated with Golden Gate Ferry. Check the <a href="https://www.goldengate.org/ferry/schedules-maps/">official schedule</a> before you travel.
-  <div id="updated" class="num" style="margin-top:6px"></div>
   <div class="byline"><a class="hp" href="https://happypath.world"><img src="/happy-path-logo.png" alt="" width="48" height="48" loading="lazy">By Happy Path</a><span aria-hidden="true">·</span><a href="mailto:hello@happypath.world">Help</a></div>
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
@@ -164,6 +165,7 @@ const fmtMin = (m) => { m = ((m % 1440) + 1440) % 1440; const h = Math.floor(m /
 const ampm = (m) => (((m % 1440) + 1440) % 1440 < 720 ? "AM" : "PM");
 const isoToMin = (iso) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return +p.hour * 60 + +p.minute; };
 const ago = (iso) => { if (!iso) return ""; const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000); return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const hhmm = (iso) => iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }) : "";
 const clock = (iso) => iso ? new Date(iso).toLocaleString("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
 const short = (n) => String(n).replace(/\s*Ferry Terminal[^(]*/i, "").replace(/,[^(]*/, "").replace(/^San Francisco[^(]*/i, "San Francisco ").replace(/\s+/g, " ").trim();
 const dirKey = (d) => d.id ? `${d.id}|${d.from}` : d.from; // id = GTFS direction; from keeps old saved choices sane
@@ -213,7 +215,7 @@ function holdVessels(v) {
 }
 
 async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"]) {
-  $("refresh").innerHTML = '<span class="spin">↻</span>';
+  document.querySelector("#refresh .ri").classList.add("spin");
   const res = await Promise.allSettled(parts.map(api));
   parts.forEach((p, i) => {
     const r = res[i];
@@ -229,7 +231,7 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"])
     Object.assign(state, demoData(), { demo: true });
   }
   state.loadedAt = new Date().toISOString();
-  $("refresh").textContent = "↻";
+  document.querySelector("#refresh .ri").classList.remove("spin");
   render();
 }
 
@@ -642,7 +644,8 @@ function renderVessels() {
 function render() {
   $("demo").hidden = !state.demo;
   renderHeader(); renderBoard(); renderChips(); renderAlerts(); renderMarine(); renderVessels();
-  $("updated").textContent = state.loadedAt ? `Updated ${clock(state.loadedAt)}` : "";
+  $("updated").textContent = state.loadedAt ? hhmm(state.loadedAt) : "…";
+  $("refresh").setAttribute("aria-label", state.loadedAt ? `Updated ${hhmm(state.loadedAt)}. Refresh now` : "Refresh now");
 }
 
 // ---------- events + polling ----------
