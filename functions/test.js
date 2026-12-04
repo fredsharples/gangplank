@@ -257,6 +257,27 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.deepEqual(L.parseGateOverrides(""), []);
 }
 
+// ---- round trip passing a terminal twice: SF -> Tiburon (north), then east to Angel Island ----
+{
+  const stop = (id, name, lat, lon) => ({ stop_id: id, stop_name: name, stop_lat: String(lat), stop_lon: String(lon) });
+  const g5 = {
+    stops: [stop("S", "San Francisco-Gate B", 37.80, -122.40), stop("T", "Tiburon", 37.85, -122.40), stop("A", "Angel Island", 37.85, -122.36)],
+    routes: [{ route_id: "TBSF" }], calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [{ route_id: "TBSF", service_id: "WK", trip_id: "tri", direction_id: "0", shape_id: "tri", block_id: "Z" },
+      { route_id: "TBSF", service_id: "WK", trip_id: "plain", direction_id: "0", block_id: "Z" }], // a 2-stop trip so the route shows
+    stopTimes: [["tri", "S", "16:00", "16:00", 1], ["tri", "T", "16:20", "16:30", 2], ["tri", "A", "16:45", "16:50", 3], ["tri", "S", "17:25", "17:25", 4],
+      ["plain", "S", "07:00", "07:00", 1], ["plain", "T", "07:20", "07:20", 2]]
+      .map(([trip_id, stop_id, a, d, seq]) => ({ trip_id, stop_id, arrival_time: a + ":00", departure_time: d + ":00", stop_sequence: String(seq) })),
+    shapes: [[37.80, -122.40], [37.85, -122.40], [37.85, -122.36], [37.80, -122.40]]
+      .map(([lat, lon], i) => ({ shape_id: "tri", shape_pt_lat: String(lat), shape_pt_lon: String(lon), shape_pt_sequence: String(i + 1) })),
+  };
+  const at = new Date("2026-12-01T00:37:00Z"); // 4:37 PM
+  // Just past Tiburon heading east, nearer the SF -> Tiburon leg (running north) than the leg it's on.
+  const [v] = L.trackVessels(g5, L.buildSchedule(g5, at), [{ mmsi: "5", name: "SONOMA", lat: 37.8485, lon: -122.3992, sog: 8, cog: 108, time: at.toISOString() }], at);
+  assert.equal(v.trip?.tripId, "tri", "matched on the Tiburon -> Angel Island leg");
+  assert.ok(v.trip.stopEtas[1].passed && !v.trip.stopEtas[2].passed, "Tiburon passed, Angel Island ahead");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");

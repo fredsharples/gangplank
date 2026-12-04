@@ -196,6 +196,22 @@ function demoData() {
   };
 }
 
+// AIS has gaps (a boat can go quiet for several minutes). Rather than drop a boat the moment the
+// feed misses it, keep its last known position and run for up to HOLD_MIN, marked held, unless
+// a fresh boat has taken over its run. Also kept across page reloads.
+const HOLD_MIN = 15;
+function holdVessels(v) {
+  const prev = state.vessels?.vessels?.length ? state.vessels.vessels : (() => { try { return JSON.parse(store.get("vessels") || "[]"); } catch { return []; } })();
+  const fresh = v.vessels || [];
+  const have = new Set(fresh.map((b) => b.mmsi));
+  const runs = new Set(fresh.flatMap((b) => [b.trip?.tripId, b.next?.tripId]).filter(Boolean));
+  const held = prev.filter((b) => b.time && !have.has(b.mmsi) && Date.now() - Date.parse(b.time) < HOLD_MIN * 60000
+    && !(b.trip && runs.has(b.trip.tripId)) && !(b.next && runs.has(b.next.tripId))).map((b) => ({ ...b, held: true }));
+  const vessels = [...fresh, ...held];
+  store.set("vessels", JSON.stringify(vessels));
+  return { ...v, vessels, held: held.length };
+}
+
 async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"]) {
   $("refresh").innerHTML = '<span class="spin">↻</span>';
   const res = await Promise.allSettled(parts.map(api));
@@ -207,7 +223,7 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"])
     if (p === "live") state.live = v.predictions || [];
     if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [];
     if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
-    if (p === "vessels") state.vessels = v;
+    if (p === "vessels") state.vessels = holdVessels(v);
   });
   if (!state.schedule && res[parts.indexOf("schedule")]?.status === "rejected") {
     Object.assign(state, demoData(), { demo: true });
@@ -407,7 +423,7 @@ function renderBoard() {
       <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
         ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
         ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(short(nx.to))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
-      <div class="st"><span class="in">Under way</span><span class="sub">fix ${esc(ago(b.time))}</span></div></li>`;
+      <div class="st"><span class="in">Under way</span><span class="sub">${b.held ? "last seen" : "fix"} ${esc(ago(b.time))}</span></div></li>`;
   };
   const row = (r) => {
     const { t, p } = r, v = vessel(r);
@@ -606,7 +622,7 @@ function boatDetails(v, linkName) {
 function renderVessels() {
   const vd = state.vessels;
   const vs = routeBoats().sort((a, b) => (b.sog || 0) - (a.sog || 0));
-  $("vprov").textContent = vd?.provider ? `via ${vd.provider}` : "";
+  $("vprov").textContent = (vd?.provider ? `via ${vd.provider}` : "") + (vd?.held ? ` · ${vd.held} from last known position` : "");
   $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? vd.provider : "AIS";
   initMap();
   drawRoute(currentRoute());

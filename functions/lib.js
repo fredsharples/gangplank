@@ -450,13 +450,17 @@ function shapeLines(g) {
 }
 
 // Nearest point on a polyline at or beyond minAlong km: distance off it, distance along it, and the
-// line's bearing there. (minAlong keeps a loop's later stops from snapping to its start.)
-function project(line, p, minAlong = 0) {
+// line's bearing there. (minAlong keeps a loop's later stops from snapping to its start.) With a
+// course, only stretches running within 60° of it count: a round trip passes some places twice in
+// different directions (in to Tiburon from SF, then out to Angel Island), and the nearest stretch
+// may be the wrong one.
+function project(line, p, minAlong = 0, course = null) {
   let best = null;
   for (let i = 1; i < line.xy.length; i++) {
     if (line.cum[i] < minAlong) continue;
     const [ax, ay] = line.xy[i - 1], [bx, by] = line.xy[i];
     const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    if (course != null && len2 && angleOff(course, (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360) > 60) continue;
     const t = len2 ? Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / len2)) : 0;
     const d = Math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy));
     if (!best || d < best.d) best = { d, along: line.cum[i - 1] + t * Math.sqrt(len2), bearing: (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360 };
@@ -523,9 +527,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     for (const t of trips) {
       const m = nowFor(t), line = lines[t.shape];
       if (!line || m < t.dep - 10 || m > t.arr + 60 || ranByOther(t.tripId, v.mmsi)) continue;
-      const p = project(line, v.xy);
-      if (p.d > 0.8) continue;
-      if (course != null && v.sog >= 3 && angleOff(course, p.bearing) > 60) continue;
+      const p = project(line, v.xy, 0, course != null && v.sog >= 3 ? course : null);
+      if (!p || p.d > 0.8) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
       const behindKm = line.total * f - p.along; // negative = ahead of schedule
       // A fix that fits two runs equally (e.g. both already past their arrival time) belongs to the
