@@ -477,7 +477,13 @@ function gateAt(gates, terminal, xy) {
 
 // g: loaded GTFS; schedule: buildSchedule(g); vessels: fixes in the common shape.
 // memory (Map mmsi -> block) carries block assignments between calls so docked boats keep theirs.
-function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()) {
+// ran (Map tripId -> { mmsi, name, at }) remembers which boat was seen sailing each trip: once a
+// boat has run a trip, no other boat can be matched to it (GG often swaps boats between blocks, so
+// the timetable's block isn't always the boat that sails it).
+const RAN_KEEP_MIN = 6 * 60;
+function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map()) {
+  for (const [id, r] of ran) if (now - r.at > RAN_KEEP_MIN * 60000) ran.delete(id);
+  const ranByOther = (tripId, mmsi) => { const r = ran.get(tripId); return !!r && r.mmsi !== mmsi; };
   const { minutes } = pacificNow(now);
   const lines = shapeLines(g);
   const terminals = {};
@@ -495,7 +501,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   const byBlock = {};
   for (const t of trips) if (t.block) (byBlock[t.block] ||= []).push(t);
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
-  const nextInBlock = (t) => (t.block && byBlock[t.block].find((x) => x.dep > t.dep)) || null;
+  const nextInBlock = (t, mmsi) => (t.block && byBlock[t.block].find((x) => x.dep > t.dep && !ranByOther(x.tripId, mmsi))) || null;
   const nowFor = (t) => (t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes); // after-midnight trips
   const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate, arrGate: t.arrGate, gates: t.gates });
 
@@ -516,7 +522,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const course = v.cog ?? v.heading;
     for (const t of trips) {
       const m = nowFor(t), line = lines[t.shape];
-      if (!line || m < t.dep - 10 || m > t.arr + 60) continue;
+      if (!line || m < t.dep - 10 || m > t.arr + 60 || ranByOther(t.tripId, v.mmsi)) continue;
       const p = project(line, v.xy);
       if (p.d > 0.8) continue;
       if (course != null && v.sog >= 3 && angleOff(course, p.bearing) > 60) continue;
@@ -557,7 +563,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     }
     const eta = stopEtas[nStops - 1].eta;
     v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
-    const n = nextInBlock(t);
+    // A boat can't sail two trips at once or go back to a later one: drop its claims that clash.
+    for (const [id, r] of ran) {
+      const x = whole.get(id);
+      if (r.mmsi === v.mmsi && id !== t.tripId && (!x || x.dep >= t.dep || x.arr > t.dep)) ran.delete(id);
+    }
+    ran.set(t.tripId, { mmsi: v.mmsi, name: v.name, at: now.getTime() });
+    const n = nextInBlock(t, v.mmsi);
     if (n) {
       taken.add(n.tripId);
       const estDep = Math.max(n.dep, eta + TURNAROUND_MIN);
@@ -573,7 +585,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const options = trips
       // Up to 10 min past departure time a docked boat counts as departing late; beyond that it's
       // more likely that sailing left on a boat we can't see, and this one is waiting for the next.
-      .filter((t) => t.from === v.nearest.terminal && !taken.has(t.tripId) && nowFor(t) <= t.dep + 10 && t.dep <= nowFor(t) + 120)
+      .filter((t) => t.from === v.nearest.terminal && !taken.has(t.tripId) && !ranByOther(t.tripId, v.mmsi) && nowFor(t) <= t.dep + 10 && t.dep <= nowFor(t) + 120)
       .sort((a, b) => a.dep - b.dep);
     const known = memory.get(v.mmsi);
     const n = options.find((t) => known && t.block === known) || options[0];

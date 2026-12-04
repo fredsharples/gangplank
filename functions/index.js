@@ -70,6 +70,7 @@ const u511 = (path, params) =>
 
 const gtfs = { data: null, at: 0, pending: null };
 const blockMemory = new Map(); // mmsi -> GTFS block, so docked boats keep the trip chain they were on
+const tripsRun = new Map(); // tripId -> { mmsi, name, at }: the boat seen sailing each trip today
 const gatesSeen = {}; // terminal -> { gate: ISO time a GG boat was last seen tied up there } (this instance's memory)
 
 const handlers = {
@@ -133,10 +134,11 @@ const handlers = {
     let sched = null;
     try { sched = await handlers.schedule(); } catch (err) { console.error("vessels: schedule", err); }
     const vessels = sched && gtfs.data
-      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory)
+      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory, tripsRun)
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
     for (const v of vessels) if (v.atGate) (gatesSeen[v.nearest.terminal] ||= {})[v.atGate] = v.time;
-    return { ...raw, vessels, gatesSeen, liveWithinMin: L.LIVE_MAX_AGE_MIN };
+    const ran = Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name || r.mmsi]));
+    return { ...raw, vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN };
   },
 };
 

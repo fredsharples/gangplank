@@ -313,17 +313,20 @@ function forecasts() {
     (byBlock[t.block] ||= []).push({ tripId: t.tripId, dep: tm ? tm[0][1] : t.dep, arr: tm ? tm[tm.length - 1][0] : t.arr });
   }
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
+  const ran = state.vessels?.tripsRun || {}; // tripId -> the boat seen sailing it
   for (const v of liveBoats()) {
     if (v.trip) map.set(v.trip.tripId, { boat: v, underway: true, delay: 0, arrDelay: v.trip.arrDelay, est: true });
     if (!v.next) continue;
     const chain = v.next.block && byBlock[v.next.block] ? byBlock[v.next.block].filter((t) => t.dep >= v.next.dep) : [v.next];
     let estDep = v.next.estDep, prevArr = null;
-    chain.forEach((t, i) => {
+    for (const [i, t] of chain.entries()) {
+      // Another boat already sailed this one (GG swapped boats): this boat's chain ends here.
+      if (ran[t.tripId] && ran[t.tripId] !== v.name) break;
       if (i > 0) estDep = Math.max(t.dep, prevArr + TURNAROUND_MIN);
       const delay = estDep - t.dep;
       if (!map.has(t.tripId)) map.set(t.tripId, { boat: v, delay, est: true, role: i === 0 ? (v.trip ? "inbound" : v.state) : "later" });
       prevArr = t.arr + delay;
-    });
+    }
   }
   fcCache = { key: state.vessels, sched: state.schedule, map };
   return map;

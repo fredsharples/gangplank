@@ -159,6 +159,23 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const at2 = new Date("2026-11-30T17:55:00Z");
   const [fin] = L.trackVessels(g2b, L.buildSchedule(g2b, at2), [fix({ lat: 37.89, sog: 20, cog: 0, time: at2.toISOString() })], at2);
   assert.equal(fin.trip.tripId, "t3");
+
+  // Boat swap: MARIN sails t1 (8:00 S->N), then ties up at N. NAPA, a different boat, is later seen
+  // on the same track; t1 is MARIN's, so NAPA mustn't take it over (or inherit its lateness).
+  const ran = new Map(), mem = new Map();
+  const a1 = new Date("2026-11-30T16:20:00Z");
+  L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: a1.toISOString() })], a1, mem, ran);
+  assert.equal(ran.get("t1").name, "MARIN");
+  const a2 = new Date("2026-11-30T16:33:00Z");
+  const [m2, n2] = L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0, time: a2.toISOString() }),
+    fix({ mmsi: "2", name: "NAPA", lat: 37.86, sog: 18, cog: 0, time: a2.toISOString() })], a2, mem, ran);
+  assert.equal(m2.state, "docked");
+  assert.equal(m2.next.tripId, "t2", "MARIN's next run");
+  assert.equal(n2.trip, null, "NAPA not matched to MARIN's t1");
+  // A wrong early claim doesn't stick: a boat matched to a trip loses its clashing claims.
+  const r2 = new Map([["t3", { mmsi: "1", name: "MARIN", at: a1.getTime() }]]);
+  L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: a1.toISOString() })], a1, new Map(), r2);
+  assert.deepEqual([...r2.keys()], ["t1"], "later t3 claim dropped once MARIN is seen on t1");
 }
 
 // ---- multi-stop ("Triangle") trips fold into the routes they serve; per-stop ETAs ----
