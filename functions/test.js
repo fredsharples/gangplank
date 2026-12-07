@@ -175,6 +175,12 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(L.trackVessels(g2, s2, [departing("08:05")], at)[0].trip.tripId, "t1", "left late: still t1");
   // Pulled away from N (t1's destination), so it can't be on t1.
   assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, stopAt: { lat: 37.90, lon: -122.40, time: leftAt("08:14") }, movingSince: leftAt("08:15") })], at)[0].trip, null, "left from the wrong terminal");
+  // Left S at 8:01 on t1, turned round at N unheard (no stopped fix there), now coming back into S
+  // at 9:05 on t2: the 8:01 departure from S is out of date, so t2 (into S) still matches.
+  const at9 = new Date("2026-11-30T17:05:00Z");
+  const [back] = L.trackVessels(g2, L.buildSchedule(g2, at9), [fix({ lat: 37.82, sog: 18, cog: 180, time: at9.toISOString(),
+    stopAt: { lat: 37.80, lon: -122.40, time: leftAt("08:00") }, movingSince: leftAt("08:01") })], at9);
+  assert.equal(back.trip?.tripId, "t2", "returning boat matched despite its stale departure terminal");
   // ETA counts from when the position was reported: the same fix 3 min old arrives 3 min sooner.
   const [old3] = L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 3 * 60000).toISOString() })], at);
   assert.equal(old3.trip.eta, 8 * 60 + 33);

@@ -598,7 +598,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       let departed = null;
       if (v.stopAt && v.movingSince && now - Date.parse(v.stopAt.time) < 90 * 60000) {
         const [dt, dkm] = nearestTerminal(toXY(v.stopAt.lat, v.stopAt.lon));
-        if (dkm < 0.5) departed = { terminal: dt, agoMin: (now - Date.parse(v.movingSince)) / 60000 };
+        const agoMin = (now - Date.parse(v.movingSince)) / 60000;
+        // Heading back to where it left from, well after leaving: it has been somewhere and is
+        // returning, and the feed missed its stop at the far end. That departure is out of date.
+        const course = v.cog ?? v.heading, txy = terminals[dt];
+        const toward = txy && (Math.atan2(txy[0] - xy[0], txy[1] - xy[1]) * 180 / Math.PI + 360) % 360;
+        const returning = agoMin > 15 && course != null && sog >= 3 && txy && angleOff(course, toward) < 60;
+        if (dkm < 0.5 && !returning) departed = { terminal: dt, agoMin };
       }
       return { ...v, xy, ageSec, stale: ageSec > (state === "underway" ? STALE_UNDERWAY_MIN : LIVE_MAX_AGE_MIN) * 60,
         nearest: { terminal, km: Math.round(km * 100) / 100 }, state, departed, trip: null, next: null };
