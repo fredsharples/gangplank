@@ -626,7 +626,10 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const course = v.cog ?? v.heading;
     for (const t of trips) {
       const m = nowFor(t), line = lines[t.shape];
-      if (!line || m < t.dep - 10 || m > t.arr + 60 || ranByOther(t.tripId, v.mmsi) || !leftConsistent(v, t, m)) continue;
+      // Seen pulling away from this sailing's first terminal at or after its departure time: firmer
+      // than an earlier match to another boat (e.g. a boat repositioning along the same channel).
+      const leftHere = !!v.departed && t.stops[0] === v.departed.terminal && v.departed.agoMin <= 20;
+      if (!line || m < t.dep - 10 || m > t.arr + 60 || (ranByOther(t.tripId, v.mmsi) && !leftHere) || !leftConsistent(v, t, m)) continue;
       const p = project(line, v.xy, 0, course != null && v.sog >= 3 ? course : null);
       if (!p || p.d > 0.8) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
@@ -638,7 +641,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       // A fix that fits two runs equally (e.g. both already past their arrival time) belongs to the
       // later one: prefer the run that makes the boat least overdue.
       const overdueMin = Math.max(0, m - t.arr);
-      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 });
+      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 - (leftHere ? 1 : 0) });
     }
   }
   cands.sort((a, b) => a.score - b.score);
@@ -671,6 +674,12 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const eta = stopEtas[nStops - 1].eta;
     v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
     // A boat can't sail two trips at once or go back to a later one: drop its claims that clash.
+    // The boat it was taken from loses it (and its trip and next run) for the same reason.
+    const prev = ran.get(t.tripId);
+    if (prev && prev.mmsi !== v.mmsi) {
+      memory.delete(prev.mmsi);
+      for (const o of all) if (o.mmsi === prev.mmsi && o.trip?.tripId === t.tripId) o.trip = o.next = null;
+    }
     for (const [id, r] of ran) {
       const x = whole.get(id);
       if (r.mmsi === v.mmsi && id !== t.tripId && (!x || x.dep >= t.dep || x.arr > t.dep)) ran.delete(id);
@@ -701,6 +710,33 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const m = nowFor(n);
     const estDep = Math.max(n.dep, m + (m > n.dep ? 1 : 0)); // still tied up after departure time = late
     v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
+    if (n.block) memory.set(v.mmsi, n.block);
+  }
+  // 3. Boats on no sailing, heading into a terminal (within 4 km and pointing at it), that will tie
+  // up before a departure from there in the next 30 min: the boat for that departure (repositioning
+  // to start a run, e.g. the first Sausalito sailing of the morning).
+  for (const v of live) {
+    if (v.trip || v.next || v.state !== "underway" || v.sog < 3) continue;
+    const course = v.cog ?? v.heading;
+    if (course == null) continue;
+    const [name, t] = Object.entries(terminals)
+      .map(([n, xy]) => [n, xy, Math.hypot(xy[0] - v.xy[0], xy[1] - v.xy[1])])
+      .filter(([, , km]) => km < 4).sort((a, b) => a[2] - b[2])[0] || [];
+    if (!name) continue;
+    const dx = t[0] - v.xy[0], dy = t[1] - v.xy[1], km = Math.hypot(dx, dy);
+    const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+    if (Math.abs(((course - bearing + 540) % 360) - 180) > 35) continue;
+    const arrive = minutes - v.ageSec / 60 + km / ((v.sog * 1.852) / 60) + DOCKING_MIN;
+    const known = memory.get(v.mmsi);
+    const options = trips
+      .filter((x) => x.from === name && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi) && x.dep >= nowFor(x) - 5 && x.dep <= nowFor(x) + 30)
+      .sort((a, b) => a.dep - b.dep);
+    const n = options.find((x) => known && x.block === known) || options[0];
+    if (!n) continue;
+    taken.add(n.tripId);
+    const estDep = Math.max(n.dep, Math.ceil(arrive) + 1);
+    v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
+    v.approaching = name;
     if (n.block) memory.set(v.mmsi, n.block);
   }
   // Boats with no sailing now: the route they were last on, so the board can still show them there.

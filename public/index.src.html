@@ -294,6 +294,7 @@ function boatWhereNow(v) {
   if (v.trip) return `${v.trip.remainingKm < 0.3 ? "arriving at" : `${mi(v.trip.remainingKm)} from`} ${short(v.trip.to)}, due ${fmtMin(v.trip.eta)} ${ampm(v.trip.eta)} (${lateTxt(v.trip.arrDelay)})`;
   if (!v.nearest) return (v.sog || 0) > 1 ? "under way" : "stopped"; // sample data has no server matching
   if (v.state === "docked") return `docked at ${short(v.nearest.terminal)}`;
+  if (v.approaching) return `heading into ${short(v.approaching)}, ${mi(v.nearest.km)} out`;
   if (v.state === "stopped") return `stopped ${mi(v.nearest.km)} from ${short(v.nearest.terminal)}`;
   return `under way ${mi(v.nearest.km)} from ${short(v.nearest.terminal)}, not on a scheduled run`;
 }

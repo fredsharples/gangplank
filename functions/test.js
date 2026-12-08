@@ -216,6 +216,25 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const r2 = new Map([["t3", { mmsi: "1", name: "MARIN", at: a1.getTime() }]]);
   L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: a1.toISOString() })], a1, new Map(), r2);
   assert.deepEqual([...r2.keys()], ["t1"], "later t3 claim dropped once MARIN is seen on t1");
+  // ...but a boat seen leaving t1's terminal after its departure time takes t1 from an earlier
+  // claim (MARIN repositioning along the same channel had been taken for it).
+  const r3 = new Map([["t1", { mmsi: "1", name: "MARIN", at: a1.getTime() }]]), m3 = new Map([["1", "B"]]);
+  const [s3v] = L.trackVessels(g2, s2, [fix({ mmsi: "4", name: "SONOMA", lat: 37.85, sog: 20, cog: 0,
+    stopAt: { lat: 37.80, lon: -122.40, time: leftAt("08:00") }, movingSince: leftAt("08:06") })], at, m3, r3);
+  assert.equal(s3v.trip.tripId, "t1", "seen leaving S late: SONOMA is t1");
+  assert.equal(r3.get("t1").name, "SONOMA");
+  assert.equal(m3.has("1"), false, "MARIN's block guess dropped");
+  // A boat on no sailing heading into N 2.2 km out at 12 kn at 8:35, when t2 leaves N at 8:40:
+  // the boat for t2, leaving a little late (~6 min to get in + 2 to tie up).
+  const a4 = new Date("2026-11-30T16:35:00Z");
+  const r4 = new Map([["t1", { mmsi: "1", name: "MARIN", at: a4.getTime() }]]);
+  const [ap] = L.trackVessels(g2, s2, [fix({ mmsi: "3", name: "NAPA", lat: 37.88, sog: 12, cog: 0, time: a4.toISOString() })], a4, new Map(), r4);
+  assert.equal(ap.trip, null);
+  assert.equal(ap.next.tripId, "t2");
+  assert.equal(ap.approaching, "Sausalito");
+  assert.equal(ap.next.estDep, 8 * 60 + 44);
+  // Same boat heading away from N: not coming in to start t2.
+  assert.equal(L.trackVessels(g2, s2, [fix({ mmsi: "3", lat: 37.88, sog: 12, cog: 180, time: a4.toISOString() })], a4, new Map(), new Map(r4))[0].approaching, undefined);
 }
 
 // ---- multi-stop ("Triangle") trips fold into the routes they serve; per-stop ETAs ----
