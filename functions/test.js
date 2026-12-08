@@ -152,10 +152,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(late.next.depDelay, 1);
   // Heading the wrong way for t1 -> not matched to t1 (t2 hasn't started; nothing else fits).
   assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 180 })], at)[0].trip, null);
-  // Docked at Sausalito -> next departure from there. A fix older than 10 min is kept (the board
-  // shows where the boat last reported) but isn't matched to a sailing.
+  // Docked at Sausalito -> next departure from there. A stopped boat's fix older than 10 min is kept
+  // (the board shows where the boat last reported) but isn't matched to a sailing.
   const memory = new Map();
-  const out = L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0 }), fix({ mmsi: "2", lat: 37.85, sog: 20, time: new Date(at - 11 * 60000).toISOString() })], at, memory);
+  const out = L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0 }), fix({ mmsi: "2", lat: 37.85, sog: 0, time: new Date(at - 11 * 60000).toISOString() })], at, memory);
   assert.equal(out.length, 2, "old fix kept as last reported");
   assert.equal(out[1].stale, true);
   assert.equal(out[1].trip, null);
@@ -181,6 +181,16 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const [back] = L.trackVessels(g2, L.buildSchedule(g2, at9), [fix({ lat: 37.82, sog: 18, cog: 180, time: at9.toISOString(),
     stopAt: { lat: 37.80, lon: -122.40, time: leftAt("08:00") }, movingSince: leftAt("08:01") })], at9);
   assert.equal(back.trip?.tripId, "t2", "returning boat matched despite its stale departure terminal");
+  // Out of Larkspur the feed can go quiet for 15+ min. A moving boat last heard 15 min ago, on time
+  // for t1 then, is still put on t1 (marked stale), with its ETA counted from that fix.
+  const [quiet] = L.trackVessels(g2, s2, [fix({ lat: 37.82, sog: 18, cog: 0, time: new Date(at - 15 * 60000).toISOString(),
+    stopAt: { lat: 37.80, lon: -122.40, time: leftAt("08:00") }, movingSince: leftAt("08:01") })], at);
+  assert.equal(quiet.trip?.tripId, "t1", "quiet boat still on its run");
+  assert.equal(quiet.stale, true);
+  assert.ok(Math.abs(quiet.trip.arrDelay) <= 2, `on time from its 8:10 fix: ${quiet.trip.arrDelay}`);
+  // ...but not once it should have arrived (fix near N 25 min ago), nor after 30 min of silence.
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.89, sog: 18, cog: 0, time: new Date(at - 25 * 60000).toISOString() })], at)[0].trip, null, "should have arrived");
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.81, sog: 18, cog: 0, time: new Date(at - 31 * 60000).toISOString() })], at)[0].trip, null, "silent over 30 min");
   // ETA counts from when the position was reported: the same fix 3 min old arrives 3 min sooner.
   const [old3] = L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 3 * 60000).toISOString() })], at);
   assert.equal(old3.trip.eta, 8 * 60 + 33);

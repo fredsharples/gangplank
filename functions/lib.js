@@ -497,8 +497,11 @@ function busReplacements(schedule, bulletins) {
 // its course), estimates arrival from distance left along the shape and its speed, then follows
 // the GTFS block to the boat's next departure. 511 publishes no GF real-time, so this is the
 // only lateness signal there is.
-const LIVE_MAX_AGE_MIN = 10; // older fixes aren't matched to sailings; the board shows them as last reported
+const LIVE_MAX_AGE_MIN = 10; // older fixes of boats not under way aren't matched to sailings; the board shows them as last reported
 const STALE_UNDERWAY_MIN = 5; // a moving boat not heard for this long is shown as "last reported"
+// AIS goes quiet for long stretches on some runs (e.g. out of Larkspur). A moving boat's last fix is
+// still matched to the run it was on for this long, judged as of when it was reported.
+const MATCH_UNDERWAY_MAX_MIN = 30;
 const MOVING_KN = 1.5;
 const DOCKING_MIN = 2;       // slowing down and tying up after the last cruising-speed stretch
 const TURNAROUND_MIN = 5;    // minimum time at the dock between arrival and the next departure
@@ -621,15 +624,16 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 
   // 1. Boats under way -> the trip they are on. Best (closest, on-course, plausible timing) first.
   const cands = [];
-  for (const v of live) {
-    if (v.state !== "underway") continue;
+  for (const v of all) {
+    if (v.state !== "underway" || v.ageSec > MATCH_UNDERWAY_MAX_MIN * 60) continue;
     const course = v.cog ?? v.heading;
     for (const t of trips) {
-      const m = nowFor(t), line = lines[t.shape];
+      const line = lines[t.shape];
+      const m = nowFor(t) - v.ageSec / 60; // as of the fix
       // Seen pulling away from this sailing's first terminal at or after its departure time: firmer
       // than an earlier match to another boat (e.g. a boat repositioning along the same channel).
       const leftHere = !!v.departed && t.stops[0] === v.departed.terminal && v.departed.agoMin <= 20;
-      if (!line || m < t.dep - 10 || m > t.arr + 60 || (ranByOther(t.tripId, v.mmsi) && !leftHere) || !leftConsistent(v, t, m)) continue;
+      if (!line || m < t.dep - 10 || m > t.arr + 60 || (ranByOther(t.tripId, v.mmsi) && !leftHere) || !leftConsistent(v, t, nowFor(t))) continue;
       const p = project(line, v.xy, 0, course != null && v.sog >= 3 ? course : null);
       if (!p || p.d > 0.8) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
@@ -641,6 +645,11 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       // A fix that fits two runs equally (e.g. both already past their arrival time) belongs to the
       // later one: prefer the run that makes the boat least overdue.
       const overdueMin = Math.max(0, m - t.arr);
+      // An old fix whose boat should have arrived by now: it has, most likely, unheard.
+      if (v.ageSec > LIVE_MAX_AGE_MIN * 60) {
+        const kmPerMin = v.sog >= 6 ? (v.sog * 1.852) / 60 : line.total / Math.max(1, t.arr - t.dep);
+        if (m + Math.max(0, line.total - p.along) / kmPerMin + DOCKING_MIN < nowFor(t) - 5) continue;
+      }
       cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 - (leftHere ? 1 : 0) });
     }
   }
@@ -649,7 +658,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   for (const { v, t, p, line } of cands) {
     if (v.trip || taken.has(t.tripId)) continue;
     taken.add(t.tripId);
-    const m = nowFor(t);
+    const m = nowFor(t) - v.ageSec / 60; // as of the fix
     const remainingKm = Math.max(0, line.total - p.along);
     const kmPerMin = v.sog >= 6 ? (v.sog * 1.852) / 60 : line.total / Math.max(1, t.arr - t.dep);
     // ETA at every stop still ahead: distance along the track, plus docking at each stop and the
@@ -661,7 +670,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       alongs.push(k === nStops - 1 || !xy ? (k === nStops - 1 ? line.total : alongs[k - 1]) : (project(line, xy, alongs[k - 1])?.along ?? alongs[k - 1]));
     }
     const stopEtas = [];
-    let clock = m - v.ageSec / 60, at = p.along; // the position is from the fix, so count from then
+    let clock = m, at = p.along; // the position is from the fix, so count from then
     for (let k = 0; k < nStops; k++) {
       const [sArr, sDep] = t.times[k];
       if (k < nStops - 1 && alongs[k] <= p.along + 0.05) { stopEtas.push({ name: t.stops[k], arr: sArr, dep: sDep, passed: true, eta: null, km: 0 }); continue; }
