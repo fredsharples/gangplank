@@ -358,11 +358,11 @@ exports.aisListener = onSchedule(
   }
 );
 
-// Runs the tracker on a timer so the sailing log fills in whether or not anyone has the board open.
+// Runs the tracker every 15 min so the sailing log fills in whether or not anyone has the board open.
 // Uses the shared timetable copy (see fetchGtfs), so it adds no 511 requests of its own.
 exports.sailingRecorder = onSchedule(
   {
-    schedule: "7,37 5-21 * * *", // every 30 min, 5 AM to 10 PM Pacific, while the AIS listener runs
+    schedule: "7,22,37,52 5-21 * * *", // every 15 min, 5 AM to 10 PM Pacific, while the AIS listener runs
     timeZone: L.TZ,
     region: "us-central1",
     timeoutSeconds: 120,
