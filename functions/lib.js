@@ -145,6 +145,11 @@ function gateStops(g) {
   return [...seen.values()];
 }
 
+// GTFS pickup_type / drop_off_type: 1 = none (e.g. the empty end-of-day leg back to Larkspur that
+// 511 files as part of a passenger trip). 0, 2 and 3 all let riders on or off.
+const pickup = (st) => String(st.pickup_type ?? "").trim() !== "1";
+const dropOff = (st) => String(st.drop_off_type ?? "").trim() !== "1";
+
 // Builds today's departures for every route, grouped by route + direction.
 function buildSchedule(g, now = new Date()) {
   const { ymd, weekday } = pacificNow(now);
@@ -181,6 +186,8 @@ function buildSchedule(g, now = new Date()) {
     };
     if (sts.length > 2) { multi.push({ sts, names, times, base }); continue; }
     const first = sts[0], last = sts[sts.length - 1];
+    // No pickup at the start or no drop-off at the end: a boat repositioning, not a sailing.
+    if (!pickup(first) || !dropOff(last)) continue;
     const rawFrom = stopName[first.stop_id] || first.stop_id;
     const from = terminalName(rawFrom);
     const to = terminalName(stopName[last.stop_id] || last.stop_id);
@@ -226,8 +233,10 @@ function buildSchedule(g, now = new Date()) {
   const routeForPair = {};
   for (const r of routes) for (const d of Object.values(r.directions)) if (d.from !== d.to) routeForPair[[d.from, d.to].sort().join("|")] ||= r;
   for (const { sts, names, times, base } of multi) {
-    const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)) };
+    const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)),
+      on: sts.map(pickup), off: sts.map(dropOff) };
     for (let i = 0; i < names.length - 1; i++) for (let j = i + 1; j < names.length; j++) {
+      if (!full.on[i] || !full.off[j]) continue; // riders can't board at i or can't get off at j
       const r = names[i] !== names[j] && routeForPair[[names[i], names[j]].sort().join("|")];
       if (!r) continue;
       let d = Object.values(r.directions).find((x) => x.from === names[i] && x.to === names[j]);
@@ -236,7 +245,7 @@ function buildSchedule(g, now = new Date()) {
         d = r.directions[k] = { id: k, from: names[i], to: names[j], fromStop: sts[i].stop_id, toStop: sts[j].stop_id, path: null, trips: [] };
       }
       d.trips.push({ ...base, headsign: names[names.length - 1], fromStop: sts[i].stop_id, gate: gateOf(sts[i].stop_id), toStop: sts[j].stop_id, arrGate: gateOf(sts[j].stop_id),
-        dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1), board: i, alight: j, full });
+        dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1).filter((_, k) => full.off[j + 1 + k]), board: i, alight: j, full });
     }
   }
   for (const r of routes) for (const d of Object.values(r.directions)) d.trips.sort((a, b) => a.dep - b.dep);

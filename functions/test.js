@@ -347,6 +347,25 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.ok(v.trip.stopEtas[1].passed && !v.trip.stopEtas[2].passed, "Tiburon passed, Angel Island ahead");
 }
 
+// ---- pickup / drop-off flags: SF 5:35 PM -> Tiburon, then empty back to Larkspur ----
+{
+  const g6 = (lastDropOff) => ({
+    stops: [{ stop_id: "S", stop_name: "San Francisco-Gate B" }, { stop_id: "T", stop_name: "Tiburon" }, { stop_id: "L", stop_name: "Larkspur" }],
+    routes: [{ route_id: "LSSF" }, { route_id: "TBSF" }],
+    calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [["LSSF", "lk"], ["TBSF", "tb"], ["TBSF", "x"], ["LSSF", "dead"]].map(([route_id, trip_id]) => ({ route_id, service_id: "WK", trip_id, direction_id: "0" })),
+    stopTimes: [
+      ["lk", "S", "17:20", 1], ["lk", "L", "17:55", 2], ["tb", "S", "16:00", 1], ["tb", "T", "16:30", 2],
+      ["x", "S", "17:35", 1], ["x", "T", "18:05", 2], ["x", "L", "18:50", 3, lastDropOff],
+      ["dead", "S", "19:00", 1, "", "1"], ["dead", "L", "19:35", 2], // no pickup at SF: repositioning
+    ].map(([trip_id, stop_id, t, seq, drop_off_type = "", pickup_type = ""]) => ({ trip_id, stop_id, arrival_time: t + ":00", departure_time: t + ":00", stop_sequence: String(seq), drop_off_type, pickup_type })),
+  });
+  const legs = (sc) => sc.routes.flatMap((r) => r.directions.flatMap((d) => d.trips.map((t) => `${r.id} ${t.stops.join(">")} ${t.tripId}${t.continues?.length ? " +" + t.continues.join(",") : ""}`))).sort();
+  assert.deepEqual(legs(L.buildSchedule(g6("1"), now)), ["LSSF San Francisco>Larkspur lk", "TBSF San Francisco>Tiburon tb", "TBSF San Francisco>Tiburon x"],
+    "no Larkspur leg, no 'continues to Larkspur', no repositioning trip");
+  assert.ok(legs(L.buildSchedule(g6(""), now)).includes("LSSF San Francisco>Tiburon>Larkspur x"), "a real drop-off at Larkspur is still offered");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");
