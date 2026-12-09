@@ -389,6 +389,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
     stopAt: { lat: 37.80, lon: -122.40, time: t("16:34") }, movingSince: t("16:38"), ...o });
   const [m] = L.trackVessels(g7, s7, [boat()], at);
   assert.equal(m.trip?.tripId, "a430", "left SF 4:38: on the 4:30");
+  // No departure seen, and the log says MENDOCINO usually runs the 3:50: still the 4:30 on time,
+  // not the 3:50 39 min late.
+  const noDep = boat({ stopAt: undefined, movingSince: undefined });
+  assert.equal(L.trackVessels(g7, s7, [noDep], at, new Map(), new Map(), new Set(), new Map([["San Francisco>Larkspur@950", { 7: 4 }]]))[0].trip?.tripId, "a430");
   assert.ok(m.trip.arrDelay <= 0 && m.trip.arrDelay >= -6, `a little early, not 39 min late: ${m.trip.arrDelay}`);
   // Off the drawn track by 1.5 km: still matched when it was seen leaving on time, not otherwise.
   const off = { lon: -122.40 + 1.5 / 87.9 };
@@ -422,6 +426,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(late.next?.tripId, "lk525", "2 min after departure time it's still the 5:25, leaving late");
   const at3 = new Date("2026-12-01T01:29:00Z"); // 5:29: 4 min after, still the 5:25 (not the 5:35)
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3)[0].next?.tripId, "lk525");
+  // ... unless SONOMA usually runs the 5:35 to Tiburon: then it's for that, and the 5:25 is late on another boat.
+  const usual = new Map([["San Francisco>Tiburon@1055", { 4: 5 }]]);
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3,
+    new Map(), new Map(), new Set(), usual)[0].next?.tripId, "tb535", "the sailing it usually runs");
   // GOLDEN GATE last heard tied up at SF at 5:22, silent since: assumed to have left on the 5:25.
   const gg = { mmsi: "3", name: "GOLDEN GATE", lat: 37.8001, lon: -122.40, sog: 0, time: new Date("2026-12-01T01:22:00Z").toISOString() };
   const both = L.trackVessels(g8, L.buildSchedule(g8, at), [gg, { mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
@@ -470,6 +478,29 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const at2 = new Date("2026-12-01T01:54:00Z");
   const quiet = { ...gg, lat: 37.94, lon: -122.4938, time: new Date(at2 - 60000).toISOString(), movingSince: t("17:53") };
   assert.equal(L.trackVessels(g9, L.buildSchedule(g9, at2), [quiet], at2)[0].trip?.tripId, "lk525", "silent from the dock: still the 5:25");
+}
+
+// ---- the boat that usually runs a sailing: from past days' logs ----
+{
+  const days = [1, 2, 3].map((d) => ({ runs: { [`a${d}`]: { mmsi: "4", key: "San Francisco>Tiburon@1055" }, [`b${d}`]: { mmsi: d === 3 ? "4" : "3", key: "San Francisco>Larkspur@1045" } } }));
+  const usual = L.usualBoats(days);
+  assert.equal(L.usualBoat(usual, "San Francisco>Tiburon@1055"), "4");
+  assert.equal(L.usualBoat(usual, "San Francisco>Larkspur@1045"), "3", "2 days of 3");
+  assert.equal(L.usualBoat(L.usualBoats(days.slice(0, 1)), "San Francisco>Tiburon@1055"), null, "once isn't a habit");
+  assert.equal(L.usualBoat(usual, "nope"), null);
+  assert.equal(L.sailingKey({ from: "San Francisco", to: "Tiburon", dep: 1055 }), "San Francisco>Tiburon@1055");
+}
+
+// ---- the sailing log: same-kind days, and merging the tracker's claims ----
+{
+  assert.deepEqual(L.sameKindDates("20261209", 3), ["20261208", "20261207", "20261204"], "Wednesday: weekdays");
+  assert.deepEqual(L.sameKindDates("20261212", 2), ["20261205", "20261128"], "Saturdays");
+  assert.deepEqual(L.sameKindDates("20261213", 1), ["20261206"], "Sundays");
+  const now = Date.parse("2026-12-09T02:00:00Z");
+  const log = { old: { mmsi: "1", at: "2026-12-08T18:00:00Z" }, dropped: { mmsi: "2", at: "2026-12-09T01:30:00Z" } };
+  const out = L.logRuns(log, new Map([["new", { mmsi: "3", name: "SONOMA", at: now, key: "k", block: "B" }]]), now);
+  assert.deepEqual(Object.keys(out).sort(), ["new", "old"], "aged out stays; dropped claim goes");
+  assert.deepEqual(out.new, { mmsi: "3", name: "SONOMA", key: "k", block: "B", at: "2026-12-09T02:00:00.000Z" });
 }
 
 // ---- index.js loads and routes 404 ----

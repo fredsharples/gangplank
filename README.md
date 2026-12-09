@@ -81,6 +81,15 @@ The timetable names a gate for each SF sailing, but gates close. The board decid
 
 A changed gate is shown in orange, with the timetable's gate next to it.
 
+### Which boat is on which sailing
+
+511 doesn't say which boat runs a sailing, so `trackVessels` in `lib.js` works it out from AIS positions. It leans toward the timetable:
+
+- A match that would make a boat more than 25 minutes late is rejected, and lateness counts against a match.
+- A boat is expected on the sailings of the block it's already running today. Failing that, it's expected on the sailings it usually runs. A different boat takes a sailing only with clear evidence, such as being seen leaving on it.
+
+Each match is logged in Firestore, one document per service day: `sailings/{YYYYMMDD}` holds `runs` (trip → boat) and `blocks` (boat → block). Today's log is reloaded after a restart or deploy. The last 20 days of the same kind (weekdays, Saturdays or Sundays) give the boat that usually runs each sailing: the boat that ran it on at least half of those days, and on at least 2 of them. Matching runs only when the board is open, so days nobody looks at go unlogged.
+
 ## Editing the page
 
 Edit `public/index.src.html`, then rebuild `public/index.html`, which inlines Leaflet's CSS from `scripts/leaflet.css`:

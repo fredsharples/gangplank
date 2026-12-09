@@ -75,6 +75,41 @@ const blockMemory = new Map(); // mmsi -> GTFS block, so docked boats keep the t
 const tripsRun = new Map(); // tripId -> { mmsi, name, at }: the boat seen sailing each trip today
 const gatesSeen = {}; // terminal -> { gate: ISO time a GG boat was last seen tied up there } (this instance's memory)
 
+// ---- sailing log: which boat ran each sailing, one Firestore doc per service day ----
+// sailings/{YYYYMMDD} = { runs: { tripId: { mmsi, name, key, block, at } }, blocks: { mmsi: block }, updatedAt }.
+// Today's restores tripsRun and blockMemory after a restart or deploy; the last few weeks' give the
+// boat that usually runs each sailing.
+const USUAL_DAYS = 20; // same-kind days to learn from: 4 weeks of weekdays, 20 weekends
+const sailingLog = { date: null, since: 0, runs: {}, saved: "", savedAt: 0, usual: new Map(), pending: null };
+const logDoc = (date) => getFirestore().doc(`sailings/${date}`);
+async function openSailingLog(date) {
+  if (sailingLog.date === date) return;
+  sailingLog.pending ||= (async () => {
+    const [today, ...past] = await getFirestore().getAll(...[date, ...L.sameKindDates(date, USUAL_DAYS)].map(logDoc));
+    const d = today.exists ? today.data() : {};
+    sailingLog.runs = d.runs || {};
+    sailingLog.saved = JSON.stringify({ runs: sailingLog.runs, blocks: d.blocks || {} });
+    for (const [id, r] of Object.entries(sailingLog.runs)) {
+      if (!tripsRun.has(id) && r.mmsi && r.at) tripsRun.set(id, { mmsi: r.mmsi, name: r.name, at: Date.parse(r.at), key: r.key, block: r.block });
+    }
+    for (const [mmsi, b] of Object.entries(d.blocks || {})) if (!blockMemory.has(mmsi)) blockMemory.set(mmsi, b);
+    sailingLog.usual = L.usualBoats(past.filter((x) => x.exists).map((x) => x.data()));
+    sailingLog.date = date;
+    sailingLog.since = Date.now();
+  })().finally(() => { sailingLog.pending = null; });
+  await sailingLog.pending;
+}
+async function saveSailingLog() {
+  // Not runs from the day before, still in memory just after the service day rolls over.
+  const ran = new Map([...tripsRun].filter(([id, r]) => r.at >= sailingLog.since || id in sailingLog.runs));
+  sailingLog.runs = L.logRuns(sailingLog.runs, ran);
+  const body = JSON.stringify({ runs: sailingLog.runs, blocks: Object.fromEntries(blockMemory) });
+  if (body === sailingLog.saved || Date.now() - sailingLog.savedAt < 60000) return;
+  sailingLog.saved = body;
+  sailingLog.savedAt = Date.now();
+  await logDoc(sailingLog.date).set({ ...JSON.parse(body), updatedAt: new Date().toISOString() });
+}
+
 const handlers = {
   async schedule() {
     // Keep the parsed feed for 6 h; build "today" from it on each call so midnight rolls over cleanly.
@@ -137,9 +172,15 @@ const handlers = {
     });
     let sched = null;
     try { sched = await handlers.schedule(); } catch (err) { console.error("vessels: schedule", err); }
+    let logOpen = false;
+    if (sched) {
+      try { await openSailingLog(sched.serviceDate); logOpen = true; } catch (err) { console.error("vessels: sailing log", err); }
+    }
     const vessels = sched && gtfs.data
-      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set(Object.keys((await busSailings())[sched.serviceDate] || {})))
+      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set(Object.keys((await busSailings())[sched.serviceDate] || {})),
+        logOpen ? sailingLog.usual : new Map())
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
+    if (logOpen) await saveSailingLog().catch((err) => console.error("vessels: save sailing log", err));
     for (const v of vessels) if (v.atGate) (gatesSeen[v.nearest.terminal] ||= {})[v.atGate] = v.time;
     const ran = Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name || r.mmsi]));
     return { ...raw, vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN };

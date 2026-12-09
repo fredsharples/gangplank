@@ -580,6 +580,50 @@ function gateAt(gates, terminal, xy) {
   return near[0][0];
 }
 
+// A sailing as riders know it, stable across timetable reloads (GTFS trip and block ids aren't).
+const sailingKey = (t) => `${t.from}>${t.to}@${t.dep}`;
+// The boat that has run this sailing on most past days, if it did on at least half of them and twice.
+function usualBoat(usual, key) {
+  const seen = usual.get(key);
+  if (!seen) return null;
+  const total = Object.values(seen).reduce((a, b) => a + b, 0);
+  const [mmsi, n] = Object.entries(seen).sort((a, b) => b[1] - a[1])[0] || [];
+  return n >= 2 && n * 2 >= total ? mmsi : null;
+}
+// usual from past days' logs: [{ runs: { tripId: { mmsi, key } } }] -> Map key -> { mmsi: days }.
+function usualBoats(days) {
+  const usual = new Map();
+  for (const d of days) for (const r of Object.values(d?.runs || {})) {
+    if (!r?.key || !r.mmsi) continue;
+    const seen = usual.get(r.key) || {};
+    seen[r.mmsi] = (seen[r.mmsi] || 0) + 1;
+    usual.set(r.key, seen);
+  }
+  return usual;
+}
+
+// The last n dates before ymd (YYYYMMDD) of the same kind (weekday, Saturday, Sunday): GG runs a
+// different timetable, and different boats, on each.
+function sameKindDates(ymd, n) {
+  const day = (d) => d.getUTCDay(), kind = (w) => (w === 0 ? 0 : w === 6 ? 6 : 1);
+  const d = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)));
+  const want = kind(day(d)), out = [];
+  for (let k = 1; out.length < n && k <= n * 7; k++) {
+    const x = new Date(d - k * 86400000);
+    if (kind(day(x)) === want) out.push(x.toISOString().slice(0, 10).replace(/-/g, ""));
+  }
+  return out;
+}
+// The day's log of sailings, updated from the tracker's ran map: each trip and the boat seen on it.
+// A claim the tracker has since dropped (it went to another boat, or the boat can't have run it)
+// comes out; ones it has only aged out of memory stay.
+function logRuns(log, ran, now = Date.now()) {
+  const out = { ...log };
+  for (const [id, r] of Object.entries(out)) if (!ran.has(id) && now - Date.parse(r.at) < (RAN_KEEP_MIN - 1) * 60000) delete out[id];
+  for (const [id, r] of ran) out[id] = { mmsi: r.mmsi, name: r.name || "", key: r.key || null, block: r.block || null, at: new Date(r.at).toISOString() };
+  return out;
+}
+
 // Index of the last stop riders can get off at, going no further than a hop that runs empty.
 function passengerEnd(f) {
   let end = 0;
@@ -612,7 +656,9 @@ function cutLine(line, stopXys) {
 const RAN_KEEP_MIN = 6 * 60;
 const MAX_MATCH_LATE_MIN = 25; // a boat further behind than this is treated as not on that run
 // skip: tripIds no boat can be on (sailings Golden Gate has replaced with buses).
-function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map(), skip = new Set()) {
+// usual (Map sailingKey -> { mmsi: days seen running it }, from past days' logs): the boat that
+// normally runs each sailing, our best guess when today's data is thin.
+function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map(), skip = new Set(), usual = new Map()) {
   for (const [id, r] of ran) if (now - r.at > RAN_KEEP_MIN * 60000) ran.delete(id);
   const ranByOther = (tripId, mmsi) => { const r = ran.get(tripId); return !!r && r.mmsi !== mmsi; };
   const { minutes } = pacificNow(now);
@@ -638,6 +684,11 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   const byBlock = {};
   for (const t of trips) if (t.block) (byBlock[t.block] ||= []).push(t);
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
+  // The boat we'd expect on a sailing before looking at positions: the one on its block today, else
+  // the one that usually runs it. Boats do get swapped, but a guess from a single weak fix shouldn't
+  // overrule this; it takes a clear sighting (seen leaving on it) to.
+  const blockBoat = new Map([...memory].map(([mmsi, b]) => [b, mmsi]));
+  const expectedBoat = (t) => (t.block && blockBoat.get(t.block)) || usualBoat(usual, sailingKey(t));
   const nextInBlock = (t, mmsi) => (t.block && byBlock[t.block].find((x) => x.dep > t.dep && !ranByOther(x.tripId, mmsi))) || null;
   const nowFor = (t) => (t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes); // after-midnight trips
   const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate, arrGate: t.arrGate, gates: t.gates });
@@ -692,6 +743,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   // may be further off the timetable's drawn track (boats take different lines across open water).
   const leftOnTime = (v, t) => !!v.departed && t.stops.slice(0, -1).includes(v.departed.terminal);
 
+  const expectPenalty = (v, t) => { const e = expectedBoat(t); return !e ? 0 : e === v.mmsi ? -0.5 : 0.5; };
+
   // 1. Boats under way -> the trip they are on. Best (closest, on-course, plausible timing) first.
   const cands = [];
   for (const v of all) {
@@ -715,12 +768,18 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       // A fix that fits two runs equally (e.g. both already past their arrival time) belongs to the
       // later one: prefer the run that makes the boat least overdue.
       const overdueMin = Math.max(0, m - t.arr);
+      // How late it would get in on this run. Boats mostly keep to the timetable: a match that
+      // needs one far behind it is more likely the wrong run (a boat 1 km out of Larkspur at 5:00
+      // is the 4:30 a bit early, not the 3:50 39 min late), and lateness costs in the score.
+      const delayMin = m + Math.max(0, line.total - p.along) / paceKmPerMin(v, t, line) + DOCKING_MIN - t.arr;
+      if (delayMin > MAX_MATCH_LATE_MIN) continue;
       // An old fix whose boat should have arrived by now: it has, most likely, unheard.
       if (v.ageSec > LIVE_MAX_AGE_MIN * 60) {
         const kmPerMin = paceKmPerMin(v, t, line);
         if (m + Math.max(0, line.total - p.along) / kmPerMin + DOCKING_MIN < nowFor(t) - 5) continue;
       }
-      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 + leftLateMin(v, t, nowFor(t)) * 0.1 - (leftHere ? 1 : 0) });
+      // Running late is the less likely story: lean toward the run the boat is on time for.
+      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.25 + overdueMin * 0.02 + Math.max(0, delayMin) * 0.05 + leftLateMin(v, t, nowFor(t)) * 0.1 - (leftHere ? 1 : 0) + expectPenalty(v, t) });
     }
   }
   cands.sort((a, b) => a.score - b.score);
@@ -763,7 +822,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const x = whole.get(id);
       if (r.mmsi === v.mmsi && id !== t.tripId && (!x || x.dep >= t.dep || x.arr > t.dep)) ran.delete(id);
     }
-    ran.set(t.tripId, { mmsi: v.mmsi, name: v.name, at: now.getTime() });
+    ran.set(t.tripId, { mmsi: v.mmsi, name: v.name, at: now.getTime(), key: sailingKey(t), block: t.block || null });
     const n = nextInBlock(t, v.mmsi);
     if (n) {
       taken.add(n.tripId);
@@ -787,7 +846,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     // more than 5 min ago: at 5:35 a boat still tied up at SF is for the 5:35, not the 5:25 that
     // left on another boat the feed didn't hear go; but at 5:48 MARIN is for the 5:45 to
     // Sausalito, leaving a little late, not the 6:55 to Larkspur.
-    const n = options.find((t) => known && t.block === known) || options.find((t) => t.dep >= nowFor(t) - 5) || options[0];
+    const soon = options.filter((t) => t.dep >= nowFor(t) - 5);
+    const n = options.find((t) => known && t.block === known) || soon.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi) || soon[0] || options[0];
     if (!n) continue;
     taken.add(n.tripId);
     const m = nowFor(n);
@@ -815,7 +875,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const options = trips
       .filter((x) => x.from === name && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi) && x.dep >= nowFor(x) - 5 && x.dep <= nowFor(x) + 30)
       .sort((a, b) => a.dep - b.dep);
-    const n = options.find((x) => known && x.block === known) || options[0];
+    const n = options.find((x) => known && x.block === known) || options.find((x) => usualBoat(usual, sailingKey(x)) === v.mmsi) || options[0];
     if (!n) continue;
     taken.add(n.tripId);
     const estDep = Math.max(n.dep, Math.ceil(arrive) + 1);
@@ -859,5 +919,5 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
+  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
 };
