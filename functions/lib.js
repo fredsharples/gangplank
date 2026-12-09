@@ -389,6 +389,13 @@ function parseNwsAlerts(geojson) {
 // ---------- vessels ----------
 
 const GG_FLEET = ["DEL NORTE", "MENDOCINO", "NAPA", "GOLDEN GATE", "MARIN", "SONOMA", "SAN FRANCISCO", "LIWA"];
+// goldengate.org/ferry/history-research/fleet/: the three Spaulding-class monohulls (20.5 kn) work
+// the Sausalito and Tiburon runs and rarely Larkspur, which the four 36 kn catamarans run.
+const SPAULDING = ["MARIN", "SONOMA", "SAN FRANCISCO"];
+const MULTIHULLS = ["DEL NORTE", "MENDOCINO", "NAPA", "GOLDEN GATE"];
+const vesselClass = (name) => (SPAULDING.includes(normName(name)) ? "spaulding" : MULTIHULLS.includes(normName(name)) ? "multihull" : null);
+// Does this boat normally work this sailing's route?
+const fitsRoute = (name, t) => !(vesselClass(name) === "spaulding" && t.stops.includes("Larkspur"));
 // Central Bay box covering Larkspur, Sausalito and the SF Ferry Building.
 const BAY_BOX = [[37.775, -122.53], [37.965, -122.38]];
 
@@ -824,6 +831,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   const leftOnTime = (v, t) => !!v.departed && t.stops.slice(0, -1).includes(v.departed.terminal);
 
   const expectPenalty = (v, t) => { const e = expectedBoat(t); return !e ? 0 : e === v.mmsi ? -0.5 : 0.5; };
+  // A Spaulding boat on a Larkspur run takes clear evidence (seen leaving on it, right on its track).
+  const classPenalty = (v, t) => (fitsRoute(v.name, t) ? 0 : 1.5);
 
   // 1. Boats under way -> the trip they are on. Best (closest, on-course, plausible timing) first.
   const cands = [];
@@ -859,7 +868,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
         if (m + Math.max(0, line.total - p.along) / kmPerMin + DOCKING_MIN < nowFor(t) - 5) continue;
       }
       // Running late is the less likely story: lean toward the run the boat is on time for.
-      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.25 + overdueMin * 0.02 + Math.max(0, delayMin) * 0.05 + leftLateMin(v, t, nowFor(t)) * 0.1 - (leftHere ? 1 : 0) + expectPenalty(v, t) });
+      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.25 + overdueMin * 0.02 + Math.max(0, delayMin) * 0.05 + leftLateMin(v, t, nowFor(t)) * 0.1 - (leftHere ? 1 : 0) + expectPenalty(v, t) + classPenalty(v, t) });
     }
   }
   cands.sort((a, b) => a.score - b.score);
@@ -926,8 +935,11 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     // more than 5 min ago: at 5:35 a boat still tied up at SF is for the 5:35, not the 5:25 that
     // left on another boat the feed didn't hear go; but at 5:48 MARIN is for the 5:45 to
     // Sausalito, leaving a little late, not the 6:55 to Larkspur.
-    const soon = options.filter((t) => t.dep >= nowFor(t) - 5);
-    const n = options.find((t) => known && t.block === known) || soon.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi) || soon[0] || options[0];
+    // Not a run its class doesn't work (MARIN at SF in the morning is for Sausalito or Tiburon, not
+    // Larkspur), unless it's the block we've seen it on.
+    const fit = options.filter((t) => fitsRoute(v.name, t));
+    const soon = fit.filter((t) => t.dep >= nowFor(t) - 5);
+    const n = options.find((t) => known && t.block === known) || soon.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi) || soon[0] || fit[0];
     if (!n) continue;
     taken.add(n.tripId);
     const m = nowFor(n);
@@ -955,7 +967,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const options = trips
       .filter((x) => x.from === name && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi) && x.dep >= nowFor(x) - 5 && x.dep <= nowFor(x) + 30)
       .sort((a, b) => a.dep - b.dep);
-    const n = options.find((x) => known && x.block === known) || options.find((x) => usualBoat(usual, sailingKey(x)) === v.mmsi) || options[0];
+    const fit = options.filter((x) => fitsRoute(v.name, x));
+    const n = options.find((x) => known && x.block === known) || fit.find((x) => usualBoat(usual, sailingKey(x)) === v.mmsi) || fit[0];
     if (!n) continue;
     taken.add(n.tripId);
     const estDep = Math.max(n.dep, Math.ceil(arrive) + 1);
@@ -970,7 +983,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     if (v.trip || v.next || v.state !== "docked" || v.ageSec <= LIVE_MAX_AGE_MIN * 60 || v.ageSec > 45 * 60) continue;
     const heardAt = minutes - v.ageSec / 60;
     const t = trips
-      .filter((x) => x.from === v.nearest.terminal && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi)
+      .filter((x) => x.from === v.nearest.terminal && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi) && fitsRoute(v.name, x)
         && x.dep >= heardAt - 2 && x.dep <= heardAt + 10 && x.dep <= nowFor(x) && nowFor(x) <= x.arr + 5)
       .sort((a, b) => a.dep - b.dep)[0];
     if (!t) continue;
@@ -999,5 +1012,5 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
 };

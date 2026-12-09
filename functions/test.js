@@ -422,23 +422,31 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
     shapes: [],
   };
   const at = new Date("2026-12-01T01:35:00Z"); // 5:35 PM
-  const [sonoma] = L.trackVessels(g8, L.buildSchedule(g8, at), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
+  const [sonoma] = L.trackVessels(g8, L.buildSchedule(g8, at), [{ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
   assert.equal(sonoma.next?.tripId, "tb535", "the 5:35 to Tiburon, not the 5:25 to Larkspur that already left");
   const at2 = new Date("2026-12-01T01:27:00Z"); // 5:27: the 5:25 hasn't been seen to go; a late departure
-  const [late] = L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at2.toISOString() }], at2);
+  const [late] = L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at2.toISOString() }], at2);
   assert.equal(late.next?.tripId, "lk525", "2 min after departure time it's still the 5:25, leaving late");
   const at3 = new Date("2026-12-01T01:29:00Z"); // 5:29: 4 min after, still the 5:25 (not the 5:35)
-  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3)[0].next?.tripId, "lk525");
-  // ... unless SONOMA usually runs the 5:35 to Tiburon: then it's for that, and the 5:25 is late on another boat.
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3)[0].next?.tripId, "lk525");
+  // ... unless NAPA usually runs the 5:35 to Tiburon: then it's for that, and the 5:25 is late on another boat.
   const usual = new Map([["San Francisco>Tiburon@1055", { 4: 5 }]]);
-  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3,
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3,
     new Map(), new Map(), new Set(), usual)[0].next?.tripId, "tb535", "the sailing it usually runs");
   // GOLDEN GATE last heard tied up at SF at 5:22, silent since: assumed to have left on the 5:25.
   const gg = { mmsi: "3", name: "GOLDEN GATE", lat: 37.8001, lon: -122.40, sog: 0, time: new Date("2026-12-01T01:22:00Z").toISOString() };
-  const both = L.trackVessels(g8, L.buildSchedule(g8, at), [gg, { mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
+  const both = L.trackVessels(g8, L.buildSchedule(g8, at), [gg, { mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
   assert.equal(both[0].trip?.tripId, "lk525", "assumed on the 5:25");
   assert.equal(both[0].trip.assumed, true);
-  assert.equal(both[1].next?.tripId, "tb535", "SONOMA still for the 5:35");
+  assert.equal(both[1].next?.tripId, "tb535", "NAPA still for the 5:35");
+  // SONOMA is a Spaulding-class boat: they work Sausalito and Tiburon, rarely Larkspur. Tied up at SF
+  // at 5:27 it's for the 5:35 to Tiburon, not the 5:25 to Larkspur leaving late.
+  const spaulding = (o) => ({ mmsi: "5", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, ...o });
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at2), [spaulding({ time: at2.toISOString() })], at2)[0].next?.tripId, "tb535", "Spaulding: not Larkspur");
+  // Last heard at the dock at 5:22 and silent: not assumed onto the 5:25 to Larkspur.
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at), [spaulding({ time: gg.time })], at)[0].trip, null);
+  assert.equal(L.vesselClass("M/V Golden Gate"), "multihull");
+  assert.equal(L.vesselClass("SAN FRANCISCO"), "spaulding");
   // Not once it should have arrived (6:00 + 5), nor for a boat heard at the dock long before.
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, new Date("2026-12-01T02:06:00Z")), [gg], new Date("2026-12-01T02:06:00Z"))[0].trip, null);
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at), [{ ...gg, time: new Date("2026-12-01T01:00:00Z").toISOString() }], at)[0].trip, null, "heard 25 min before departure");
