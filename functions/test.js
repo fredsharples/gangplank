@@ -370,6 +370,32 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.deepEqual(legs(L.buildSchedule(g6(""), now, hops)), ["LSSF San Francisco>Larkspur lk", "TBSF San Francisco>Tiburon tb", "TBSF San Francisco>Tiburon x"]);
 }
 
+// ---- departure time picks the sailing: left SF 4:38 -> the 4:30, not the 3:50 ----
+{
+  const g7 = {
+    stops: [{ stop_id: "S", stop_name: "San Francisco-Gate B", stop_lat: "37.80", stop_lon: "-122.40" }, { stop_id: "N", stop_name: "Larkspur", stop_lat: "37.97", stop_lon: "-122.40" }],
+    routes: [{ route_id: "LSSF" }], calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [["a350", "B1"], ["a430", "B2"]].map(([trip_id, block_id]) => ({ route_id: "LSSF", service_id: "WK", trip_id, direction_id: "0", shape_id: "up", block_id })),
+    stopTimes: [["a350", "15:50", "16:25"], ["a430", "16:30", "17:05"]]
+      .flatMap(([trip_id, d, e]) => [{ trip_id, stop_id: "S", departure_time: d + ":00", stop_sequence: "1" }, { trip_id, stop_id: "N", arrival_time: e + ":00", stop_sequence: "2" }]),
+    shapes: [37.80, 37.97].map((lat, i) => ({ shape_id: "up", shape_pt_lat: String(lat), shape_pt_lon: "-122.40", shape_pt_sequence: String(i + 1) })),
+  };
+  const at = new Date("2026-12-01T01:00:00Z"); // 5:00 PM
+  const s7 = L.buildSchedule(g7, at);
+  const t = (hhmm) => new Date(`2026-11-30T${hhmm}:00-08:00`).toISOString();
+  // 1 km out of Larkspur, fix 2 min old: well ahead of the 4:30's timetable, which on position alone
+  // scores about the same as the 3:50 running late.
+  const boat = (o) => ({ mmsi: "7", name: "MENDOCINO", lat: 37.961, lon: -122.40, sog: 20, cog: 0, time: new Date(at - 108000).toISOString(),
+    stopAt: { lat: 37.80, lon: -122.40, time: t("16:34") }, movingSince: t("16:38"), ...o });
+  const [m] = L.trackVessels(g7, s7, [boat()], at);
+  assert.equal(m.trip?.tripId, "a430", "left SF 4:38: on the 4:30");
+  assert.ok(m.trip.arrDelay <= 0 && m.trip.arrDelay >= -6, `a little early, not 39 min late: ${m.trip.arrDelay}`);
+  // Off the drawn track by 1.5 km: still matched when it was seen leaving on time, not otherwise.
+  const off = { lon: -122.40 + 1.5 / 87.9 };
+  assert.equal(L.trackVessels(g7, s7, [boat(off)], at)[0].trip?.tripId, "a430", "off track but left on time");
+  assert.equal(L.trackVessels(g7, s7, [boat({ ...off, stopAt: undefined, movingSince: undefined })], at)[0].trip, null, "off track, departure unknown");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");

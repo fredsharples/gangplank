@@ -639,8 +639,14 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     if (!v.departed) return true;
     const k = t.stops.indexOf(v.departed.terminal);
     if (k < 0 || k === t.stops.length - 1) return false;
-    return m - v.departed.agoMin >= t.times[k][1] - 1;
+    // Not before departure time (GG boats don't leave early), nor so long after it that it's
+    // surely a later sailing: a boat that left SF at 4:38 is on the 4:30, not the 3:50.
+    const leftAt = m - v.departed.agoMin, dep = t.times[k][1];
+    return leftAt >= dep - 1 && leftAt <= dep + MAX_MATCH_LATE_MIN;
   };
+  // Seen leaving this sailing's terminal within its departure window: strong evidence, so the boat
+  // may be further off the timetable's drawn track (boats take different lines across open water).
+  const leftOnTime = (v, t) => !!v.departed && t.stops.slice(0, -1).includes(v.departed.terminal);
 
   // 1. Boats under way -> the trip they are on. Best (closest, on-course, plausible timing) first.
   const cands = [];
@@ -655,7 +661,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const leftHere = !!v.departed && t.stops[0] === v.departed.terminal && v.departed.agoMin <= 20;
       if (!line || m < t.dep - 10 || m > t.arr + 60 || (ranByOther(t.tripId, v.mmsi) && !leftHere) || !leftConsistent(v, t, nowFor(t))) continue;
       const p = project(line, v.xy, 0, course != null && v.sog >= 3 ? course : null);
-      if (!p || p.d > 0.8) continue;
+      if (!p || p.d > (leftOnTime(v, t) ? 2 : 0.8)) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
       const behindKm = line.total * f - p.along; // negative = ahead of schedule
       // Boats repositioning between terminals (no passengers, not in the timetable) follow the same
