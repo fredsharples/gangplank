@@ -102,26 +102,64 @@ async function openSailingLog(date) {
 async function saveSailingLog() {
   // Not runs from the day before, still in memory just after the service day rolls over.
   const ran = new Map([...tripsRun].filter(([id, r]) => r.at >= sailingLog.since || id in sailingLog.runs));
-  sailingLog.runs = L.logRuns(sailingLog.runs, ran);
-  const body = JSON.stringify({ runs: sailingLog.runs, blocks: Object.fromEntries(blockMemory) });
+  const before = sailingLog.runs;
+  sailingLog.runs = L.logRuns(before, ran);
+  const dropped = Object.fromEntries(Object.entries(before).filter(([id]) => !(id in sailingLog.runs)));
+  const blocks = Object.fromEntries(blockMemory);
+  const body = JSON.stringify({ runs: sailingLog.runs, blocks });
   if (body === sailingLog.saved || Date.now() - sailingLog.savedAt < 60000) return;
-  sailingLog.saved = body;
   sailingLog.savedAt = Date.now();
-  await logDoc(sailingLog.date).set({ ...JSON.parse(body), updatedAt: new Date().toISOString() });
+  // The recorder and the board's function both write the log: merge with what's stored.
+  const ref = logDoc(sailingLog.date);
+  const merged = await getFirestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const d = snap.exists ? snap.data() : {};
+    const runs = L.mergeLogs(d.runs || {}, sailingLog.runs, dropped);
+    tx.set(ref, { runs, blocks: { ...(d.blocks || {}), ...blocks }, updatedAt: new Date().toISOString() });
+    return runs;
+  });
+  // Take in what the other writer saw.
+  for (const [id, r] of Object.entries(merged)) {
+    if (!tripsRun.has(id) && Date.now() - Date.parse(r.at) < L.RAN_KEEP_MIN * 60000) tripsRun.set(id, { mmsi: r.mmsi, name: r.name, at: Date.parse(r.at), key: r.key, block: r.block });
+  }
+  sailingLog.runs = merged;
+  sailingLog.saved = JSON.stringify({ runs: merged, blocks });
+}
+
+// The timetable zip, kept in Firestore (in parts: a document holds at most 1 MiB) so every function
+// and instance shares one copy, and 511 is asked for it only every GTFS_MAX_AGE_H hours.
+const GTFS_MAX_AGE_H = 8;
+const GTFS_PART = 900 * 1024;
+const gtfsDoc = (k) => getFirestore().doc(k == null ? "cache/gtfs" : `cache/gtfs_${k}`);
+async function fetchGtfs() {
+  try {
+    const head = await gtfsDoc().get();
+    const at = head.exists ? Date.parse(head.get("at")) : 0;
+    if (Date.now() - at < GTFS_MAX_AGE_H * 3600 * 1000) {
+      const parts = await getFirestore().getAll(...Array.from({ length: head.get("parts") }, (_, k) => gtfsDoc(k)));
+      return { data: L.loadGtfsZip(Buffer.concat(parts.map((p) => Buffer.from(p.get("data"))))), at };
+    }
+  } catch (err) { console.error("gtfs cache read", err); }
+  const res = await get(u511("datafeeds", { operator_id: OPERATOR.value() }), { timeout: 45000 });
+  const buf = Buffer.from(await res.arrayBuffer());
+  const data = L.loadGtfsZip(buf), at = Date.now();
+  try {
+    const n = Math.ceil(buf.length / GTFS_PART);
+    for (let k = 0; k < n; k++) await gtfsDoc(k).set({ data: buf.subarray(k * GTFS_PART, (k + 1) * GTFS_PART) });
+    await gtfsDoc().set({ at: new Date(at).toISOString(), parts: n, bytes: buf.length });
+  } catch (err) { console.error("gtfs cache write", err); }
+  return { data, at };
 }
 
 const handlers = {
   async schedule() {
-    // Keep the parsed feed for 6 h; build "today" from it on each call so midnight rolls over cleanly.
-    const fresh = gtfs.data && Date.now() - gtfs.at < 6 * 3600 * 1000;
+    // Keep the parsed feed until it's GTFS_MAX_AGE_H old; build "today" from it on each call so
+    // midnight rolls over cleanly.
+    const fresh = gtfs.data && Date.now() - gtfs.at < GTFS_MAX_AGE_H * 3600 * 1000;
     if (!fresh) {
       try {
-        gtfs.pending ||= (async () => {
-          const res = await get(u511("datafeeds", { operator_id: OPERATOR.value() }), { timeout: 45000 });
-          return L.loadGtfsZip(Buffer.from(await res.arrayBuffer()));
-        })();
-        gtfs.data = await gtfs.pending;
-        gtfs.at = Date.now();
+        gtfs.pending ||= fetchGtfs();
+        ({ data: gtfs.data, at: gtfs.at } = await gtfs.pending);
       } catch (err) {
         console.error("gtfs", err);
         if (!gtfs.data) throw err;
@@ -317,6 +355,25 @@ exports.aisListener = onSchedule(
       await save();
     }
     console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries`);
+  }
+);
+
+// Runs the tracker on a timer so the sailing log fills in whether or not anyone has the board open.
+// Uses the shared timetable copy (see fetchGtfs), so it adds no 511 requests of its own.
+exports.sailingRecorder = onSchedule(
+  {
+    schedule: "7,37 5-21 * * *", // every 30 min, 5 AM to 10 PM Pacific, while the AIS listener runs
+    timeZone: L.TZ,
+    region: "us-central1",
+    timeoutSeconds: 120,
+    memory: "512MiB",
+    maxInstances: 1,
+    retryCount: 0,
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
+  },
+  async () => {
+    const r = await handlers.vessels();
+    console.log(`sailingRecorder: ${r.vessels.length} boats, ${Object.keys(r.tripsRun || {}).length} sailings run today`);
   }
 );
 

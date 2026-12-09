@@ -504,6 +504,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const out = L.logRuns(log, new Map([["new", { mmsi: "3", name: "SONOMA", at: now, key: "k", block: "B" }]]), now);
   assert.deepEqual(Object.keys(out).sort(), ["new", "old"], "aged out stays; dropped claim goes");
   assert.deepEqual(out.new, { mmsi: "3", name: "SONOMA", key: "k", block: "B", at: "2026-12-09T02:00:00.000Z" });
+  // Two writers: the later claim wins; a dropped claim goes only if it's still the stored one.
+  const a = { at: "2026-12-09T01:00:00Z", mmsi: "1" }, b = { at: "2026-12-09T01:10:00Z", mmsi: "2" };
+  assert.deepEqual(L.mergeLogs({ x: b, y: a }, { x: a, z: a }), { x: b, y: a, z: a });
+  assert.deepEqual(L.mergeLogs({ x: a, y: b }, {}, { x: a, y: a }), { y: b }, "y was claimed again since");
 }
 
 // ---- index.js loads and routes 404 ----

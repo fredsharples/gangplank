@@ -45,7 +45,7 @@ Then open `https://<project>.web.app` and add it to your home screen.
 
 ## Rate limits and caching
 
-511 allows about 60 requests an hour per key. The function runs as a single instance (`maxInstances: 1`) with an in-memory cache, and the Hosting CDN caches responses too. That keeps usage to about 30 StopMonitoring calls, 12 alert calls and one GTFS download per hour, however many times you reload. If a 511 call fails, the function serves the last good copy, marked `stale`.
+511 allows about 60 requests an hour per key. The function runs as a single instance (`maxInstances: 1`) with an in-memory cache, and the Hosting CDN caches responses too. That keeps usage to about 30 StopMonitoring calls and 12 alert calls per hour, however many times you reload. The GTFS timetable is downloaded at most once every 8 hours (`GTFS_MAX_AGE_H` in `index.js`): the zip is kept in Firestore (`cache/gtfs`, split into parts under 1 MiB), and every function and instance shares that copy. If a 511 call fails, the function serves the last good copy, marked `stale`.
 
 MarineTraffic bills in credits for each call. `VESSEL_TTL_SECONDS` (default 90) sets how often the function calls it.
 
@@ -88,7 +88,7 @@ A changed gate is shown in orange, with the timetable's gate next to it.
 - A match that would make a boat more than 25 minutes late is rejected, and lateness counts against a match.
 - A boat is expected on the sailings of the block it's already running today. Failing that, it's expected on the sailings it usually runs. A different boat takes a sailing only with clear evidence, such as being seen leaving on it.
 
-Each match is logged in Firestore, one document per service day: `sailings/{YYYYMMDD}` holds `runs` (trip → boat) and `blocks` (boat → block). Today's log is reloaded after a restart or deploy. The last 20 days of the same kind (weekdays, Saturdays or Sundays) give the boat that usually runs each sailing: the boat that ran it on at least half of those days, and on at least 2 of them. Matching runs only when the board is open, so days nobody looks at go unlogged.
+Each match is logged in Firestore, one document per service day: `sailings/{YYYYMMDD}` holds `runs` (trip → boat) and `blocks` (boat → block). Today's log is reloaded after a restart or deploy. The last 20 days of the same kind (weekdays, Saturdays or Sundays) give the boat that usually runs each sailing: the boat that ran it on at least half of those days, and on at least 2 of them. A scheduled function, `sailingRecorder`, runs the matching every 30 minutes from 5 AM to 10 PM Pacific, so the log fills in even when nobody has the board open. It adds no 511 requests, because it uses the shared timetable copy. The board and the recorder both write the log, and each save merges with what's stored, in a transaction.
 
 ## Editing the page
 
