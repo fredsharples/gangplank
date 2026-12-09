@@ -739,7 +739,10 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       .filter((t) => t.from === v.nearest.terminal && !taken.has(t.tripId) && !ranByOther(t.tripId, v.mmsi) && nowFor(t) <= t.dep + 10 && t.dep <= nowFor(t) + 120)
       .sort((a, b) => a.dep - b.dep);
     const known = memory.get(v.mmsi);
-    const n = options.find((t) => known && t.block === known) || options[0];
+    // Without a known block (e.g. after the function restarts), prefer a sailing that hasn't left
+    // yet: at 5:35 a boat still tied up at SF is for the 5:35, not the 5:25 that left on another
+    // boat the feed didn't hear go.
+    const n = options.find((t) => known && t.block === known) || options.find((t) => t.dep >= nowFor(t) - 2) || options[0];
     if (!n) continue;
     taken.add(n.tripId);
     const m = nowFor(n);

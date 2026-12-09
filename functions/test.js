@@ -396,6 +396,25 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(L.trackVessels(g7, s7, [boat({ ...off, stopAt: undefined, movingSince: undefined })], at)[0].trip, null, "off track, departure unknown");
 }
 
+// ---- a boat tied up at SF with no remembered block takes the sailing that hasn't left yet ----
+{
+  const g8 = {
+    stops: [{ stop_id: "S", stop_name: "San Francisco-Gate B", stop_lat: "37.80", stop_lon: "-122.40" }, { stop_id: "L", stop_name: "Larkspur", stop_lat: "37.97", stop_lon: "-122.40" },
+      { stop_id: "T", stop_name: "Tiburon", stop_lat: "37.87", stop_lon: "-122.45" }],
+    routes: [{ route_id: "LSSF" }, { route_id: "TBSF" }], calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [["LSSF", "lk525", "B1"], ["TBSF", "tb535", "B2"]].map(([route_id, trip_id, block_id]) => ({ route_id, service_id: "WK", trip_id, direction_id: "0", block_id })),
+    stopTimes: [["lk525", "L", "17:25", "18:00"], ["tb535", "T", "17:35", "18:05"]]
+      .flatMap(([trip_id, to, d, e]) => [{ trip_id, stop_id: "S", departure_time: d + ":00", stop_sequence: "1" }, { trip_id, stop_id: to, arrival_time: e + ":00", stop_sequence: "2" }]),
+    shapes: [],
+  };
+  const at = new Date("2026-12-01T01:35:00Z"); // 5:35 PM
+  const [sonoma] = L.trackVessels(g8, L.buildSchedule(g8, at), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
+  assert.equal(sonoma.next?.tripId, "tb535", "the 5:35 to Tiburon, not the 5:25 to Larkspur that already left");
+  const at2 = new Date("2026-12-01T01:27:00Z"); // 5:27: the 5:25 hasn't been seen to go; a late departure
+  const [late] = L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at2.toISOString() }], at2);
+  assert.equal(late.next?.tripId, "lk525", "2 min after departure time it's still the 5:25, leaving late");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");
