@@ -372,6 +372,8 @@ exports.sailingRecorder = onSchedule(
     secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
   },
   async () => {
+    // Only while boats are running: nothing to record in the evening after the last sailing.
+    if (!L.sailingNear(await handlers.schedule())) return console.log("sailingRecorder: no sailings now, skipped");
     const r = await handlers.vessels();
     console.log(`sailingRecorder: ${r.vessels.length} boats, ${Object.keys(r.tripsRun || {}).length} sailings run today`);
   }

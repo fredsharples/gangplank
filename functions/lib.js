@@ -630,6 +630,16 @@ function logRuns(log, ran, now = Date.now()) {
   return out;
 }
 
+// Is any sailing under way, or leaving or arriving within padMin? The recorder does nothing outside
+// those times (evenings after the last boat, gaps in the timetable).
+function sailingNear(schedule, now = new Date(), padMin = 15) {
+  const { minutes } = pacificNow(now);
+  return (schedule?.routes || []).some((r) => r.directions.some((d) => d.trips.some((t) => {
+    const m = t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes; // after-midnight trips
+    return m >= t.dep - padMin && m <= t.arr + padMin;
+  })));
+}
+
 // Two writers (the board's function and the sailing recorder) each hold a copy of the day's log.
 // Merge ours into what's stored: the later claim on a trip wins; one we dropped goes only if the
 // stored copy is still that same claim.
@@ -935,5 +945,5 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
+  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
 };

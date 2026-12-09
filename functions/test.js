@@ -510,6 +510,18 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.deepEqual(L.mergeLogs({ x: a, y: b }, {}, { x: a, y: a }), { y: b }, "y was claimed again since");
 }
 
+// ---- the recorder runs only around sailings ----
+{
+  const sc = { routes: [{ directions: [{ trips: [{ dep: 17 * 60, arr: 17 * 60 + 35 }, { dep: 21 * 60, arr: 21 * 60 + 30 }] }] }] };
+  const at = (hhmm) => new Date(`2026-12-09T${hhmm}:00-08:00`);
+  assert.equal(L.sailingNear(sc, at("16:50")), true, "10 min before departure");
+  assert.equal(L.sailingNear(sc, at("17:20")), true, "under way");
+  assert.equal(L.sailingNear(sc, at("18:30")), false, "a gap between sailings");
+  assert.equal(L.sailingNear(sc, at("21:44")), true, "just after the last arrival");
+  assert.equal(L.sailingNear(sc, at("21:52")), false, "evening, after the last boat");
+  assert.equal(L.sailingNear({ routes: [] }, at("12:00")), false, "no service");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");
