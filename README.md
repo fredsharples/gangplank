@@ -77,7 +77,7 @@ The timetable names a gate for each SF sailing, but gates close. The board decid
 
 1. **The boat itself.** When it's tied up at SF, its AIS position is matched to the nearest gate in the GTFS feed. This needs the feed's gate stops to be at least 30 m apart.
 2. **GG Ferry alerts.** These are checked for closures, e.g. "Gate C is closed ... ferries will depart from Gate B" (`gateNotices` in `lib.js`). If an alert closes a gate but names no replacement, the board shows the gate boats were most recently seen docked at, with a "?".
-3. **`GATE_OVERRIDES`** in `functions/.env`, for closures that 511 doesn't publish: `C>B` means Gate C is closed and boats use B, and plain `C` means Gate C is closed with no set replacement. Separate several with commas.
+3. **`GATE_OVERRIDES`** in `functions/.env`, for closures that 511 doesn't publish: `C>B` means Gate C is closed and boats use B, and plain `C` means Gate C is closed with no set replacement. Add `until 2027-01-08` and a closure lifts itself after that day. Separate several with commas. The default in `.env.example` closes SF Gate C, with boats using B, through January 8, 2027.
 
 A changed gate is shown in orange, with the timetable's gate next to it.
 

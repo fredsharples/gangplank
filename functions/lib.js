@@ -347,11 +347,17 @@ function gateNotices(alerts) {
 }
 
 // GATE_OVERRIDES param, e.g. "C>B" (Gate C closed, boats use B) or "C" (closed, no set replacement).
-function parseGateOverrides(s) {
+// "C>B until 2027-01-08": the closure lifts itself after that day (Pacific); undated ones stay.
+function parseGateOverrides(s, now = new Date()) {
+  const today = pacificNow(now).ymd;
   return String(s || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => {
-    const [c, u] = x.split(">").map((y) => y.trim().toUpperCase());
-    return { closed: letters(c), use: u && /^[A-Z]$/.test(u) ? u : null, alertId: null, text: "Set by the board's operator", source: "config" };
-  }).filter((n) => n.closed.length);
+    const m = x.match(/^(.*?)(?:\s+until\s+(\d{4})-?(\d{2})-?(\d{2}))?$/i);
+    const rule = m[1], until = m[2] ? m[2] + m[3] + m[4] : null;
+    if (until && today > until) return null;
+    const [c, u] = rule.split(">").map((y) => y.trim().toUpperCase());
+    return { closed: letters(c), use: u && /^[A-Z]$/.test(u) ? u : null, alertId: null, source: "config",
+      text: "Set by the board's operator" + (until ? `, through ${+until.slice(4, 6)}/${+until.slice(6)}` : ""), until };
+  }).filter((n) => n && n.closed.length);
 }
 
 // ---------- NWS marine ----------

@@ -324,6 +324,9 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.deepEqual(gn("Sausalito 3:05 PM departure operated by a smaller vessel"), []);
   assert.deepEqual(L.parseGateOverrides("C>B, e").map((n) => [n.closed, n.use]), [[["C"], "B"], [["E"], null]]);
   assert.deepEqual(L.parseGateOverrides(""), []);
+  const dated = (d) => L.parseGateOverrides("C>B until 2027-01-08", new Date(d)).map((n) => [n.closed, n.use, n.text]);
+  assert.deepEqual(dated("2027-01-09T07:59:00Z"), [[["C"], "B", "Set by the board's operator, through 1/8"]], "11:59 PM on the 8th, Pacific");
+  assert.deepEqual(dated("2027-01-09T08:01:00Z"), [], "lifted on the 9th");
 }
 
 // ---- round trip passing a terminal twice: SF -> Tiburon (north), then east to Angel Island ----
