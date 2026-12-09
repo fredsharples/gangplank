@@ -549,6 +549,11 @@ assert.equal(typeof fn.api, "function");
   assert.equal(a[1].description, "UNLESS USING CLIPPER.");
   assert.equal(a[3].source, "goldengate.org");
   assert.deepEqual(L.parseGgFerryAlerts("<html>maintenance</html>", routes), []);
+  // The Gate B alert closes SF's other gates; the ticketing one ("buy tickets from Gate C") doesn't.
+  const sfGates = [{ terminal: "San Francisco", gate: "B" }, { terminal: "San Francisco", gate: "C" }, { terminal: "San Francisco", gate: "E" }, { terminal: "Larkspur", gate: "A" }];
+  assert.deepEqual(L.gateNotices(a, sfGates).map((n) => [n.closed, n.use, n.alertId]), [[["C", "E"], "B", "gg-557"]]);
+  assert.deepEqual(L.gateNotices([{ header: "All sailings from San Francisco depart from Gate E" }], sfGates).map((n) => [n.closed, n.use]), [[["B", "C"], "E"]]);
+  assert.deepEqual(L.gateNotices(a, []), [], "no gate list: nothing to close");
   // Merged with 511's: the same headline once.
   const merged = L.mergeAlerts([{ id: "1", header: "12/8 All GGFerry service from SF departs Gate B" }], a);
   assert.deepEqual(merged.map((x) => x.id), ["1", "gg-155", "gg-364", "gg-411"]);

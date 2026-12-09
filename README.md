@@ -78,8 +78,8 @@ Each boat under way on the selected route gets an **On the water now** card at t
 The timetable names a gate for each SF sailing, but gates close. The board decides which gate a sailing really uses from these sources, in order:
 
 1. **The boat itself.** When it's tied up at SF, its AIS position is matched to the nearest gate in the GTFS feed. This needs the feed's gate stops to be at least 30 m apart.
-2. **GG Ferry alerts.** These are checked for closures, e.g. "Gate C is closed ... ferries will depart from Gate B" (`gateNotices` in `lib.js`). If an alert closes a gate but names no replacement, the board shows the gate boats were most recently seen docked at, with a "?".
-3. **`GATE_OVERRIDES`** in `functions/.env`, for closures that 511 doesn't publish: `C>B` means Gate C is closed and boats use B, and plain `C` means Gate C is closed with no set replacement. Add `until 2027-01-08` and a closure lifts itself after that day. Separate several with commas. The default in `.env.example` closes SF Gate C, with boats using B, through January 8, 2027.
+2. **GG Ferry alerts.** These are checked for closures, e.g. "Gate C is closed ... ferries will depart from Gate B" (`gateNotices` in `lib.js`). If an alert closes a gate but names no replacement, the board shows the gate boats were most recently seen docked at, with a "?". The ferry alerts on goldengate.org count too. One saying all service from SF departs a single gate, like "12/8 ALL GGFERRY SERVICE FROM SF DEPARTS GATE B", closes the other SF gates in the timetable. The closure lasts as long as the alert does.
+3. **`GATE_OVERRIDES`** in `functions/.env`, for closures that 511 doesn't publish: `C>B` means Gate C is closed and boats use B, and plain `C` means Gate C is closed with no set replacement. Add `until 2027-01-08` and a closure lifts itself after that day. Separate several with commas.
 
 A changed gate is shown in orange, with the timetable's gate next to it.
 

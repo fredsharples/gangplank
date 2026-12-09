@@ -186,14 +186,15 @@ const handlers = {
       return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())) };
     });
     // Golden Gate's own ferry alerts too: it posts some (ticketing, parking, king tides) only there.
-    let gg = [];
+    let gg = [], gates = [];
     try {
       const sched = await handlers.schedule();
+      gates = sched.gates || [];
       const routes = sched.routes.map((x) => ({ id: x.id, terminals: [...new Set(x.directions.flatMap((d) => [d.from, d.to]))] }));
       gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routes);
     } catch (err) { console.error("alerts: goldengate.org", err); }
     const alerts = L.mergeAlerts(r.alerts, gg);
-    return { ...r, alerts, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts)], buses: await busSailings() };
+    return { ...r, alerts, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings() };
   },
 
   async marine() {

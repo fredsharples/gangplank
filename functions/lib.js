@@ -333,12 +333,24 @@ const CLOSED_RE = /\bGates?\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b(?:(?!\bGate)[
 const CLOSED_RE2 = /\b(?:closure|closing|shutdown)\s+of\s+Gates?\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b/gi;
 const USE_RE = /\b(?:board(?:ing)?|depart(?:ing|ures?)?|arriv(?:e|ing|als?)|dock(?:ing)?|use|using|relocated|moved|operat(?:e|ing))\b[^.;]{0,40}?\b(?:at|from|to|out of|via)\s+Gate\s+([A-Z])\b/gi;
 const letters = (s) => s.toUpperCase().match(/\b[A-Z]\b/g) || [];
-function gateNotices(alerts) {
+// "12/8 ALL GGFERRY SERVICE FROM SF DEPARTS GATE B": every SF sailing leaves from one gate, so
+// the terminal's other gates are out of use (Golden Gate's way of saying Gate C is closed).
+const ALL_FROM_RE = /\ball\b[^.;]{0,40}?\b(?:service|sailings?|ferries|ferry|departures|boats)\b[^.;]{0,30}?\bfrom\s+(SF|San Francisco)\b[^.;]{0,20}?\b(?:departs?|depart(?:ing|ures?)|leaves?|boards?|boarding|operates?)\b[^.;]{0,15}?\b(?:from|at|out of)?\s*Gate\s+([A-Z])\b/i;
+// gates: the timetable's gate stops ([{ terminal, gate }], gateStops), to name the gates an
+// "all sailings use Gate X" alert closes.
+function gateNotices(alerts, gates = []) {
   const out = [];
   for (const a of alerts || []) {
     const text = `${a.header || ""}. ${a.description || ""}`;
     const closed = new Set();
     for (const re of [CLOSED_RE, CLOSED_RE2]) for (const m of text.matchAll(re)) letters(m[1]).forEach((g) => closed.add(g));
+    const all = text.match(ALL_FROM_RE);
+    if (all && !closed.size) {
+      const use = all[2].toUpperCase();
+      const others = gates.filter((g) => g.terminal === "San Francisco" && g.gate !== use).map((g) => g.gate);
+      if (others.length) out.push({ closed: [...new Set(others)], use, alertId: a.id || null, text: a.header || a.description || "" });
+      continue;
+    }
     if (!closed.size) continue;
     const use = [...text.matchAll(USE_RE)].map((m) => m[1].toUpperCase()).find((g) => !closed.has(g)) || null;
     out.push({ closed: [...closed], use, alertId: a.id || null, text: a.header || a.description || "" });
