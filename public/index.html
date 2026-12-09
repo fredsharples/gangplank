@@ -333,6 +333,7 @@ function boatLine(v, trip) {
 // tripId -> what the live boats tell us: which boat runs it and how late it should be. A boat's
 // delay carries down its block (the trips it runs in order), shrinking where the timetable has slack.
 const TURNAROUND_MIN = 5; // keep in step with functions/lib.js
+const NO_DATA_GRACE_MIN = 10; // as long as the server counts a boat still at the dock as departing late
 let fcCache = { key: null, map: new Map() };
 function forecasts() {
   if (fcCache.key === state.vessels && fcCache.sched === state.schedule) return fcCache.map;
@@ -411,7 +412,10 @@ function renderBoard() {
     const p = predictionFor(t, dir);
     const eff = t.dep + (p ? p.delay : 0);
     const underway = !!p?.underway; // left, and a live boat shows it still on its way
-    return { t, p, eff, underway, gone: !underway && eff < n - 1 };
+    // With no live data, a sailing isn't taken to have gone the minute its time passes: boats run a
+    // few minutes late and the feed often loses them at the dock. Keep it for NO_DATA_GRACE_MIN
+    // rather than skip to the next one (a late 8:15 shown as gone made 10:55 look like the next boat).
+    return { t, p, eff, underway, gone: !underway && (p ? eff < n - 1 : t.dep < n - NO_DATA_GRACE_MIN) };
   });
   const onWater = rows.filter((r) => r.underway);
   const upcoming = rows.filter((r) => !r.gone && !r.underway), past = rows.filter((r) => r.gone);
@@ -420,12 +424,12 @@ function renderBoard() {
   const showTomorrow = state.day === "tomorrow" || (state.day !== "today" && todayDone);
   state.showingTomorrow = showTomorrow;
   $("daytog").innerHTML = `<button type="button" data-day="today" aria-pressed="${!showTomorrow}">Today${todayDone ? " · done" : ""}</button><button type="button" data-day="tomorrow" aria-pressed="${showTomorrow}">Tomorrow</button>`;
-  const inTxt = (r) => { const u = r.eff - n; return r.underway ? "Under way" : r.gone ? "Departed" : u <= 0 ? "Now" : u < 60 ? `in ${u} min` : `in ${Math.floor(u / 60)} h ${u % 60} m`; };
+  const inTxt = (r) => { const u = r.eff - n; return r.underway ? "Under way" : r.gone ? "Departed" : u < 0 && !r.p ? "Due" : u <= 0 ? "Now" : u < 60 ? `in ${u} min` : `in ${Math.floor(u / 60)} h ${u % 60} m`; };
   const estMark = (p, html) => p?.est ? `<span class="est" title="Estimated from the boat's live position">${html}</span>` : html;
   // Question 2: when will it actually go?
   const expected = (r) => {
     const { t, p, eff } = r;
-    if (!p) return `<span class="mute">Scheduled · no live data yet</span>`;
+    if (!p) return `<span class="mute">${t.dep < nowMin() ? `Due ${fmtMin(t.dep)} ${ampm(t.dep)} · no live data; it may have left` : "Scheduled · no live data yet"}</span>`;
     if (p.underway && p.boat?.trip?.assumed) return `<span class="mute">Probably under way · due ${short(t.stops.at(-1))} ~${fmtMin(t.arr)} ${ampm(t.arr)} if on time</span>`;
     if (p.underway) return `<span class="${p.arrDelay >= 2 ? "late" : "ontime"}">${estMark(p, `Arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)} · ${lateTxt(p.arrDelay)}`)}</span>`;
     if (Math.abs(p.delay) < 2) return `<span class="ontime">${estMark(p, `${p.est ? "Expected " : ""}on time`)}</span>`;
@@ -479,7 +483,7 @@ function renderBoard() {
       <div class="lbl">Next boat from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
       <dl>
         <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from ${gateHtml(depGate(first.t, first.p?.boat), true)}</span>` : ""}</dd>
-        <dt>Expected</dt><dd>${expected(first)}<span class="sub">Leaves ${inTxt(first).replace(/^in /, "in ")} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
+        <dt>Expected</dt><dd>${expected(first)}<span class="sub">${inTxt(first) === "Due" ? "Was due to leave" : `Leaves ${inTxt(first)}`} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";

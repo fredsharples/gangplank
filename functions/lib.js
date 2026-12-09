@@ -921,10 +921,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     if (t.block) memory.set(v.mmsi, t.block);
   }
 
-  // 2. Docked boats -> their next departure from this terminal (same block if we know it).
+  // 2. Docked boats -> their next departure from this terminal (same block if we know it). So are
+  // boats holding or creeping just off one (within 1 km, under 3 kn) that aren't on a run: they're
+  // about to tie up or have just let go, and are no less the boat for that terminal's next sailing.
   for (const v of live) {
-    if (v.state !== "docked") continue;
-    v.atGate = gateAt(schedule.gates, v.nearest.terminal, v.xy);
+    const atTerminal = v.state === "docked" || (!v.trip && !v.next && v.nearest.km < 1 && (v.sog ?? 0) < 3);
+    if (!atTerminal) continue;
+    if (v.state === "docked") v.atGate = gateAt(schedule.gates, v.nearest.terminal, v.xy);
     const options = trips
       // Up to 10 min past departure time a docked boat counts as departing late; beyond that it's
       // more likely that sailing left on a boat we can't see, and this one is waiting for the next.

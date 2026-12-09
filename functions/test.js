@@ -445,6 +445,8 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at2), [spaulding({ time: at2.toISOString() })], at2)[0].next?.tripId, "tb535", "Spaulding: not Larkspur");
   // Last heard at the dock at 5:22 and silent: not assumed onto the 5:25 to Larkspur.
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at), [spaulding({ time: gg.time })], at)[0].trip, null);
+  // Holding just off the SF terminal (0.6 km out, 0.8 kn) at 5:27: still the boat for its next sailing.
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "NAPA", lat: 37.8055, lon: -122.40, sog: 0.8, time: at2.toISOString() }], at2)[0].next?.tripId, "lk525", "holding off the dock");
   assert.equal(L.vesselClass("M/V Golden Gate"), "multihull");
   assert.equal(L.vesselClass("SAN FRANCISCO"), "spaulding");
   // Not once it should have arrived (6:00 + 5), nor for a boat heard at the dock long before.
