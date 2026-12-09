@@ -277,15 +277,20 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const outLoop = out.trips.find((t) => t.tripId === "loop"), backLoop = back.trips.find((t) => t.tripId === "loop");
   assert.deepEqual([outLoop.dep, outLoop.arr, outLoop.board, outLoop.alight, outLoop.continues], [480, 500, 0, 1, ["Angel Island", "San Francisco"]]);
   assert.deepEqual([backLoop.dep, backLoop.arr, backLoop.stops], [505, 560, ["Tiburon", "Angel Island", "San Francisco"]], "Tiburon -> SF via Angel Island, timed at Tiburon");
-  // Boat halfway SF -> Tiburon at 8:10, 20 kn: 2.76 km = 4.5 min + 2 docking -> Tiburon 8:16; waits to 8:25.
+  // Boat halfway SF -> Tiburon at 8:10, 20 kn: 2.76 km = 4.5 min + 2 docking -> 8:16 at that speed, but
+  // boats are rarely early: due Tiburon 8:20 as timetabled; waits to 8:25.
   const [v] = L.trackVessels(g3, s3, [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 20, cog: 0, time: at.toISOString() }], at);
   assert.equal(v.trip.tripId, "loop");
   const [sf, tib, ai, sf2] = v.trip.stopEtas;
   assert.ok(sf.passed && !tib.passed && !ai.passed && !sf2.passed);
-  assert.equal(tib.eta, 8 * 60 + 16);
+  assert.equal(tib.eta, 8 * 60 + 20, "not before its timetabled arrival");
   assert.ok(ai.eta >= 8 * 60 + 25 + 5 && ai.eta <= 8 * 60 + 45, `Angel Island eta after leaving Tiburon at 8:25: ${ai.eta}`);
   assert.ok(sf2.eta > ai.eta && v.trip.eta === sf2.eta);
   assert.ok(Math.abs(tib.km - 2.76) < 0.1, `km to Tiburon ${tib.km}`);
+  // Still shows lateness: 20 min later at the same spot, it'll get in after 8:20.
+  const at2 = new Date(at.getTime() + 20 * 60000);
+  const [slow] = L.trackVessels(g3, L.buildSchedule(g3, at2), [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 20, cog: 0, time: at2.toISOString() }], at2);
+  assert.ok(slow.trip && slow.trip.stopEtas[1].eta > 8 * 60 + 20, `late at Tiburon: ${slow.trip?.stopEtas[1].eta}`);
 }
 
 // ---- gates: arrival gate per trip, gate positions, which gate a docked boat is at ----
@@ -396,7 +401,7 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   // not the 3:50 39 min late.
   const noDep = boat({ stopAt: undefined, movingSince: undefined });
   assert.equal(L.trackVessels(g7, s7, [noDep], at, new Map(), new Map(), new Set(), new Map([["San Francisco>Larkspur@950", { 7: 4 }]]))[0].trip?.tripId, "a430");
-  assert.ok(m.trip.arrDelay <= 0 && m.trip.arrDelay >= -6, `a little early, not 39 min late: ${m.trip.arrDelay}`);
+  assert.equal(m.trip.arrDelay, 0, "ahead of its timetable: shown on time (boats are rarely early), not 39 min late");
   // Off the drawn track by 1.5 km: still matched when it was seen leaving on time, not otherwise.
   const off = { lon: -122.40 + 1.5 / 87.9 };
   assert.equal(L.trackVessels(g7, s7, [boat(off)], at)[0].trip?.tripId, "a430", "off track but left on time");

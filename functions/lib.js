@@ -895,6 +895,9 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const dist = Math.max(0, alongs[k] - at);
       clock += dist / kmPerMin + (dist > 0.3 ? DOCKING_MIN : 0);
       at = Math.max(at, alongs[k]);
+      // Boats are rarely early: running ahead of the timetable mostly means slowing down, waiting
+      // for a slip or tying up. The estimate can show a boat late, never early.
+      clock = Math.max(clock, sArr);
       stopEtas.push({ name: t.stops[k], arr: sArr, dep: sDep, passed: false, eta: Math.round(clock), km: Math.round(Math.max(0, alongs[k] - p.along) * 100) / 100 });
       if (k < nStops - 1) clock = Math.max(clock + 1, sDep);
     }
