@@ -527,6 +527,33 @@ const fn = require("./index");
 assert.equal(typeof fn.api, "function");
 
 
+// ---- Golden Gate's own ferry alerts (goldengate.org Service Alerts page, "Ferry Alerts By Route") ----
+{
+  const item = (id, body) => `<a id="CT_Main_0_x_lnk" name="${id}"></a> <div class="alert-item"> ${body} </div>`;
+  const section = (name, items) => `<div class="accordion-toggle"> <div class="accordion-header"> <div class="service-name"> ${name}</div> <div class="service-alert"> ${items.length} Alerts</div> </div> </div> <div class="accordion-content"> ${items.join(" ")} </div>`;
+  const tide = item(155, `<p><b>BE PREPARED FOR SERVICE IMPACTS DUE TO KING TIDES ON BUS &amp; FERRY</b></p> <p>MORE INFO <a href="https://www.goldengate.org/king-tides/" target="_blank">HERE &gt;</a></p>`);
+  const gate = item(557, `<p><b>12/8 ALL GGFERRY SERVICE FROM SF DEPARTS GATE B</b></p> <p>UNTIL FURTHER NOTICE</p>`);
+  const clipper = item(364, `<p><b>SF CUSTOMERS BUY TICKETS FROM GATE C</b></p> <p>UNLESS USING <a href="https://www.clippercard.com/">CLIPPER</a>.</p>`);
+  const park = item(411, `<p><b>PARK SMART AT GOLDEN GATE FERRY</b></p> <p>When parking at Larkspur Ferry Terminal, lock car doors.</p>`);
+  const html = `<button class="alert-type accordion-toggle">Ferry Alerts By Route</button> <div class="accordion-content"> <div class=" by-agency">
+    ${section("General Ferry Alerts", [tide, clipper, gate])} ${section("Larkspur Ferry", [tide, park, gate])} ${section("Sausalito Ferry", [tide])}
+    ${section("Oracle Park Service", [item(900, "<p><b>GIANTS GAME SERVICE</b></p>")])}
+    </div></div> <button class="alert-type accordion-toggle">Bus Alerts by Route</button> ${section("Route 101", [item(700, "<p><b>BUS DETOUR</b></p>")])}`;
+  const routes = [{ id: "LSSF", terminals: ["San Francisco", "Larkspur"] }, { id: "SAUS", terminals: ["San Francisco", "Sausalito"] }];
+  const a = L.parseGgFerryAlerts(html, routes);
+  assert.deepEqual(a.map((x) => [x.id, x.informed.map((i) => i.route)]), [["gg-155", []], ["gg-364", []], ["gg-557", []], ["gg-411", ["LSSF"]]],
+    "each alert once; general ones for every route; no bus or Oracle Park alerts");
+  assert.equal(a[0].header, "BE PREPARED FOR SERVICE IMPACTS DUE TO KING TIDES ON BUS & FERRY");
+  assert.equal(a[0].description, "", "'MORE INFO HERE >' is just the link");
+  assert.equal(a[0].url, "https://www.goldengate.org/king-tides/");
+  assert.equal(a[1].description, "UNLESS USING CLIPPER.");
+  assert.equal(a[3].source, "goldengate.org");
+  assert.deepEqual(L.parseGgFerryAlerts("<html>maintenance</html>", routes), []);
+  // Merged with 511's: the same headline once.
+  const merged = L.mergeAlerts([{ id: "1", header: "12/8 All GGFerry service from SF departs Gate B" }], a);
+  assert.deepEqual(merged.map((x) => x.id), ["1", "gg-155", "gg-364", "gg-411"]);
+}
+
 // ---- Golden Gate rider-alert bulletins: sailings replaced by buses ----
 {
   const page = `<a href="https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/4350314?reqfrom=share">here</a>

@@ -468,6 +468,48 @@ function htmlLines(html) {
     .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITIES[e.toLowerCase()] ?? m)
     .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
+// Ferry alerts on goldengate.org's Service Alerts page, under "Ferry Alerts By Route": a section per
+// route ("General Ferry Alerts", "Larkspur Ferry", "Angel Island", ...), each with alert items that
+// carry GG's alert id (<a name="557">). An alert in several sections is one alert. routes: the
+// board's routes, [{ id, terminals: [names] }]; a section goes with the routes serving the terminal
+// it names, and "General" ones with every route. -> alerts shaped like parseServiceAlerts'.
+function parseGgFerryAlerts(html, routes = []) {
+  const s = String(html || "");
+  const start = s.indexOf("Ferry Alerts By Route");
+  if (start < 0) return [];
+  const end = s.indexOf('class="alert-type', start);
+  const block = s.slice(start, end > 0 ? end : undefined);
+  const text = (h) => htmlLines(String(h).replace(/<(?!br\b)[^>]*>/gi, "")).join(" ").replace(/\s+/g, " ").trim(); // inline tags don't break lines
+  const byId = new Map();
+  const sections = block.split(/<div class="service-name">/).slice(1);
+  for (const sec of sections) {
+    const name = text(sec.slice(0, sec.indexOf("</div>")));
+    const general = /general/i.test(name);
+    const ids = general ? [] : routes.filter((r) => r.terminals.some((t) => t !== "San Francisco" && name.toLowerCase().includes(t.toLowerCase()))).map((r) => r.id);
+    if (!general && !ids.length) continue; // a service the board doesn't show (e.g. Oracle Park)
+    for (const m of sec.matchAll(/name="(\d+)"><\/a>\s*<div class="alert-item">([\s\S]*?)<\/div>/g)) {
+      const [, id, body] = m;
+      const paras = [...body.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((p) => text(p[1])).filter(Boolean);
+      const bold = body.match(/<b>([\s\S]*?)<\/b>/);
+      const header = bold ? text(bold[1]) : paras[0] || "";
+      // "MORE INFO HERE >" is just the link, which the board shows as "More information".
+      const description = paras.filter((p) => p !== header).join("\n").replace(/\s*(MORE INFO\s*)?HERE\s*>\s*$/i, "").replace(/^MORE INFO$/i, "").trim();
+      const href = (body.match(/href="([^"]+)"/) || [])[1] || null;
+      const a = byId.get(id) || { id: `gg-${id}`, header, description, url: href, effect: null, periods: [], informed: null, source: "goldengate.org" };
+      // General = every route (no informed entities); otherwise the routes of every section it's in.
+      a.informed = general || a.informed?.length === 0 ? [] : [...(a.informed || []), ...ids.map((route) => ({ agency: null, route, stop: null }))];
+      byId.set(id, a);
+    }
+  }
+  return [...byId.values()].filter((a) => a.header);
+}
+// 511's alerts plus GG's own, without the ones both publish (same headline).
+function mergeAlerts(a511, gg) {
+  const norm = (h) => String(h || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const seen = new Set(a511.map((a) => norm(a.header)));
+  return [...a511, ...gg.filter((a) => !seen.has(norm(a.header)))];
+}
+
 // Rider-alert bulletin links on goldengate.org's Service Alerts page.
 function bulletinLinks(html) {
   const re = /https:\/\/content\.govdelivery\.com\/accounts\/CAGOLDEN\/bulletins\/[0-9a-z]+/gi;
@@ -945,5 +987,5 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
+  GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
 };

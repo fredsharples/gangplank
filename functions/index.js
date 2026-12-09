@@ -185,7 +185,15 @@ const handlers = {
       const res = await get(u511("servicealerts", { agency: OPERATOR.value(), format: "json" }));
       return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())) };
     });
-    return { ...r, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(r.alerts)], buses: await busSailings() };
+    // Golden Gate's own ferry alerts too: it posts some (ticketing, parking, king tides) only there.
+    let gg = [];
+    try {
+      const sched = await handlers.schedule();
+      const routes = sched.routes.map((x) => ({ id: x.id, terminals: [...new Set(x.directions.flatMap((d) => [d.from, d.to]))] }));
+      gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routes);
+    } catch (err) { console.error("alerts: goldengate.org", err); }
+    const alerts = L.mergeAlerts(r.alerts, gg);
+    return { ...r, alerts, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts)], buses: await busSailings() };
   },
 
   async marine() {
@@ -230,14 +238,39 @@ const handlers = {
 // for today and tomorrow. Any failure leaves the timetable as it is: we never guess a bus.
 const GG_ALERTS_PAGE = "https://www.goldengate.org/service-alerts/";
 const WEB_HEADERS = { "User-Agent": "gangplank-board (+https://gangplank.io)" };
+// The Service Alerts page, fetched at most once an hour and shared through Firestore by every
+// function and instance (the board's and the sailing recorder's). -> { html, at }
+const GG_PAGE_MAX_AGE_MIN = 60;
+const ggPageDoc = () => getFirestore().doc("cache/ggAlertsPage");
+function ggAlertsPage() {
+  return cached("ggAlertsPage", GG_PAGE_MAX_AGE_MIN * 60, async () => {
+    let stored = null;
+    try {
+      const d = await ggPageDoc().get();
+      if (d.exists) stored = d.data();
+      if (stored && Date.now() - Date.parse(stored.at) < GG_PAGE_MAX_AGE_MIN * 60000) return stored;
+    } catch (err) { console.error("ggAlertsPage: cache read", err); }
+    try {
+      const html = await (await get(GG_ALERTS_PAGE, { headers: WEB_HEADERS, timeout: 15000 })).text();
+      const page = { html, at: new Date().toISOString() };
+      await ggPageDoc().set(page).catch((err) => console.error("ggAlertsPage: cache write", err));
+      return page;
+    } catch (err) {
+      if (stored) return stored; // the last copy, until the site answers again
+      throw err;
+    }
+  });
+}
 async function busSailings() {
   try {
     const sched = await handlers.schedule();
     const names = [...new Set(sched.routes.flatMap((r) => r.directions.flatMap((d) => [d.from, d.to])))];
-    const { bulletins } = await cached("bulletins", 600, async () => {
-      const page = await get(GG_ALERTS_PAGE, { headers: WEB_HEADERS, timeout: 15000 });
+    const page = await ggAlertsPage();
+    const key = `bulletins ${page.at}`; // read the bulletins again whenever the page is fetched again
+    for (const k of cache.keys()) if (k.startsWith("bulletins ") && k !== key) cache.delete(k);
+    const { bulletins } = await cached(key, GG_PAGE_MAX_AGE_MIN * 60, async () => {
       const out = [];
-      for (const url of L.bulletinLinks(await page.text()).slice(0, 8)) {
+      for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
         try {
           const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);
           if (b && b.sailings.some((s) => s.mode === "bus")) out.push({ ...b, url });

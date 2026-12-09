@@ -140,7 +140,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
   <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
 </main>
 <footer>
-  Schedule, predictions and alerts: 511 SF Bay. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
+  Schedule, predictions and alerts: 511 SF Bay. More ferry alerts: <a href="https://www.goldengate.org/service-alerts/">goldengate.org</a>. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
   Not affiliated with Golden Gate Ferry. Check the <a href="https://www.goldengate.org/ferry/schedules-maps/">official schedule</a> before you travel.
   <div class="byline"><a class="hp" href="https://happypath.world"><img src="/happy-path-logo.png" alt="" width="48" height="48" loading="lazy">By Happy Path</a><span aria-hidden="true">·</span><a href="mailto:hello@happypath.world">Help</a></div>
 </footer>
@@ -546,7 +546,7 @@ function renderAlerts() {
     const hit = route && (a.informed || []).some((i) => i.route === route.id);
     const until = (a.periods || []).map((p) => p.end).filter(Boolean).sort()[0];
     return `<article class="alert${hit ? " hit" : ""}"><h3>${esc(a.header || "Service alert")}</h3>
-      ${until ? `<div class="meta">Until ${esc(clock(new Date(until * 1000).toISOString()))}</div>` : ""}
+      ${until || a.source ? `<div class="meta">${[until ? `Until ${esc(clock(new Date(until * 1000).toISOString()))}` : "", a.source ? `From ${esc(a.source)}` : ""].filter(Boolean).join(" · ")}</div>` : ""}
       ${a.description && a.description !== a.header ? `<p>${esc(a.description)}</p>` : ""}
       ${a.url ? `<p><a href="${esc(a.url)}">More information</a></p>` : ""}</article>`;
   }).join("") : `<div class="empty">No active Golden Gate Ferry alerts.</div>`;
