@@ -420,6 +420,8 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const at2 = new Date("2026-12-01T01:27:00Z"); // 5:27: the 5:25 hasn't been seen to go; a late departure
   const [late] = L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at2.toISOString() }], at2);
   assert.equal(late.next?.tripId, "lk525", "2 min after departure time it's still the 5:25, leaving late");
+  const at3 = new Date("2026-12-01T01:29:00Z"); // 5:29: 4 min after, still the 5:25 (not the 5:35)
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3)[0].next?.tripId, "lk525");
   // GOLDEN GATE last heard tied up at SF at 5:22, silent since: assumed to have left on the 5:25.
   const gg = { mmsi: "3", name: "GOLDEN GATE", lat: 37.8001, lon: -122.40, sog: 0, time: new Date("2026-12-01T01:22:00Z").toISOString() };
   const both = L.trackVessels(g8, L.buildSchedule(g8, at), [gg, { mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
