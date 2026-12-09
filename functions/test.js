@@ -163,7 +163,7 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(out[0].nearest.terminal, "Sausalito");
   assert.equal(out[0].next.tripId, "t2");
   assert.equal(out[0].next.depDelay, 0);
-  assert.equal(memory.get("1"), "B");
+  assert.equal(memory.get("1"), undefined, "a docked boat's guessed sailing doesn't become its remembered block");
   // Still tied up 3 min after departure time -> departing late.
   const later = new Date("2026-11-30T16:43:00Z");
   assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0, time: later.toISOString() })], later)[0].next.depDelay, 4);
@@ -394,6 +394,13 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const off = { lon: -122.40 + 1.5 / 87.9 };
   assert.equal(L.trackVessels(g7, s7, [boat(off)], at)[0].trip?.tripId, "a430", "off track but left on time");
   assert.equal(L.trackVessels(g7, s7, [boat({ ...off, stopAt: undefined, movingSince: undefined })], at)[0].trip, null, "off track, departure unknown");
+  // Just out of the terminal at 9 kn (a slow zone): the rest of the run goes at the timetable's pace,
+  // not 9 kn all the way (which made MENDOCINO's 5:15 from Larkspur look 45 min late).
+  const at2 = new Date("2026-12-01T00:36:00Z"); // 4:36 PM
+  const [slow] = L.trackVessels(g7, L.buildSchedule(g7, at2), [boat({ lat: 37.815, sog: 9, time: at2.toISOString(),
+    stopAt: { lat: 37.80, lon: -122.40, time: t("16:30") }, movingSince: t("16:34") })], at2);
+  assert.equal(slow.trip?.tripId, "a430");
+  assert.ok(slow.trip.arrDelay <= 5, `about on time, not ~30 min late: ${slow.trip.arrDelay}`);
 }
 
 // ---- a boat tied up at SF with no remembered block takes the sailing that hasn't left yet ----
@@ -413,6 +420,15 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const at2 = new Date("2026-12-01T01:27:00Z"); // 5:27: the 5:25 hasn't been seen to go; a late departure
   const [late] = L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at2.toISOString() }], at2);
   assert.equal(late.next?.tripId, "lk525", "2 min after departure time it's still the 5:25, leaving late");
+  // GOLDEN GATE last heard tied up at SF at 5:22, silent since: assumed to have left on the 5:25.
+  const gg = { mmsi: "3", name: "GOLDEN GATE", lat: 37.8001, lon: -122.40, sog: 0, time: new Date("2026-12-01T01:22:00Z").toISOString() };
+  const both = L.trackVessels(g8, L.buildSchedule(g8, at), [gg, { mmsi: "4", name: "SONOMA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
+  assert.equal(both[0].trip?.tripId, "lk525", "assumed on the 5:25");
+  assert.equal(both[0].trip.assumed, true);
+  assert.equal(both[1].next?.tripId, "tb535", "SONOMA still for the 5:35");
+  // Not once it should have arrived (6:00 + 5), nor for a boat heard at the dock long before.
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, new Date("2026-12-01T02:06:00Z")), [gg], new Date("2026-12-01T02:06:00Z"))[0].trip, null);
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at), [{ ...gg, time: new Date("2026-12-01T01:00:00Z").toISOString() }], at)[0].trip, null, "heard 25 min before departure");
 }
 
 // ---- index.js loads and routes 404 ----

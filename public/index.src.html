@@ -291,6 +291,7 @@ function boatWhere(v) {
   return isStale(v) ? `${lastReported(v)}: ${w}` : w;
 }
 function boatWhereNow(v) {
+  if (v.trip?.assumed) return `last heard at the ${short(v.nearest.terminal)} dock ${hhmm(v.time)}; assumed to have left on time, due ${fmtMin(v.trip.eta)} ${ampm(v.trip.eta)}`;
   if (v.trip) return `${v.trip.remainingKm < 0.3 ? "arriving at" : `${mi(v.trip.remainingKm)} from`} ${short(v.trip.to)}, due ${fmtMin(v.trip.eta)} ${ampm(v.trip.eta)} (${lateTxt(v.trip.arrDelay)})`;
   if (!v.nearest) return (v.sog || 0) > 1 ? "under way" : "stopped"; // sample data has no server matching
   if (v.state === "docked") return `docked at ${short(v.nearest.terminal)}`;
@@ -425,6 +426,7 @@ function renderBoard() {
   const expected = (r) => {
     const { t, p, eff } = r;
     if (!p) return `<span class="mute">Scheduled · no live data yet</span>`;
+    if (p.underway && p.boat?.trip?.assumed) return `<span class="mute">Probably under way · due ${short(t.stops.at(-1))} ~${fmtMin(t.arr)} ${ampm(t.arr)} if on time</span>`;
     if (p.underway) return `<span class="${p.arrDelay >= 2 ? "late" : "ontime"}">${estMark(p, `Arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)} · ${lateTxt(p.arrDelay)}`)}</span>`;
     if (Math.abs(p.delay) < 2) return `<span class="ontime">${estMark(p, `${p.est ? "Expected " : ""}on time`)}</span>`;
     if (p.delay > 0) return `<span class="late">${estMark(p, `Expected ${p.est ? "~" : ""}${fmtMin(eff)} ${ampm(eff)} · ${p.delay} min late`)}</span>`;
@@ -445,7 +447,7 @@ function renderBoard() {
     const { t, p } = r, b = p.boat, ag = arrGate(t), nx = b.next;
     return `<li class="dep live">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
+      <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip?.assumed ? `last heard at the dock ${hhmm(b.time)}; assumed to have left on time` : b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
         ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
         ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(short(nx.to))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
       <div class="st"><span class="in">Under way</span><span class="sub">${esc(isStale(b) ? lastReported(b) : `fix ${ago(b.time)}`)}</span></div></li>`;

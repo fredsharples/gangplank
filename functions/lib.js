@@ -523,6 +523,10 @@ const STALE_UNDERWAY_MIN = 5; // a moving boat not heard for this long is shown 
 // still matched to the run it was on for this long, judged as of when it was reported.
 const MATCH_UNDERWAY_MAX_MIN = 30;
 const MOVING_KN = 1.5;
+// Below this a boat is in a slow zone (the Larkspur channel, docking): its speed then says little
+// about the rest of the run, so arrival estimates use the timetable's pace instead.
+const CRUISE_KN = 15;
+const paceKmPerMin = (v, t, line) => (v.sog >= CRUISE_KN ? (v.sog * 1.852) / 60 : line.total / Math.max(1, t.arr - t.dep));
 const DOCKING_MIN = 2;       // slowing down and tying up after the last cruising-speed stretch
 const TURNAROUND_MIN = 5;    // minimum time at the dock between arrival and the next departure
 const LAT0 = 37.85;
@@ -673,7 +677,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const overdueMin = Math.max(0, m - t.arr);
       // An old fix whose boat should have arrived by now: it has, most likely, unheard.
       if (v.ageSec > LIVE_MAX_AGE_MIN * 60) {
-        const kmPerMin = v.sog >= 6 ? (v.sog * 1.852) / 60 : line.total / Math.max(1, t.arr - t.dep);
+        const kmPerMin = paceKmPerMin(v, t, line);
         if (m + Math.max(0, line.total - p.along) / kmPerMin + DOCKING_MIN < nowFor(t) - 5) continue;
       }
       cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 - (leftHere ? 1 : 0) });
@@ -686,7 +690,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     taken.add(t.tripId);
     const m = nowFor(t) - v.ageSec / 60; // as of the fix
     const remainingKm = Math.max(0, line.total - p.along);
-    const kmPerMin = v.sog >= 6 ? (v.sog * 1.852) / 60 : line.total / Math.max(1, t.arr - t.dep);
+    const kmPerMin = paceKmPerMin(v, t, line);
     // ETA at every stop still ahead: distance along the track, plus docking at each stop and the
     // scheduled dwell there (a boat waits for its departure time; at least 1 min if it's late).
     const nStops = t.stops.length;
@@ -748,7 +752,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     const m = nowFor(n);
     const estDep = Math.max(n.dep, m + (m > n.dep ? 1 : 0)); // still tied up after departure time = late
     v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
-    if (n.block) memory.set(v.mmsi, n.block);
+    // Not remembered as the boat's block: this is a guess, and a wrong one would stick (SONOMA,
+    // wrongly given the 5:25 to Larkspur, was then shown for that block's 6:55 too).
   }
   // 3. Boats on no sailing, heading into a terminal (within 4 km and pointing at it), that will tie
   // up before a departure from there in the next 30 min: the boat for that departure (repositioning
@@ -776,6 +781,30 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
     v.approaching = name;
     if (n.block) memory.set(v.mmsi, n.block);
+  }
+  // 4. Boats last heard tied up at a terminal just before a departure from there, silent since:
+  // AIS often loses a boat as it leaves. Assume it left on that sailing on time (marked assumed),
+  // rather than lose it from the board, until it's heard again or should have arrived.
+  for (const v of all) {
+    if (v.trip || v.next || v.state !== "docked" || v.ageSec <= LIVE_MAX_AGE_MIN * 60 || v.ageSec > 45 * 60) continue;
+    const heardAt = minutes - v.ageSec / 60;
+    const t = trips
+      .filter((x) => x.from === v.nearest.terminal && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi)
+        && x.dep >= heardAt - 2 && x.dep <= heardAt + 10 && x.dep <= nowFor(x) && nowFor(x) <= x.arr + 5)
+      .sort((a, b) => a.dep - b.dep)[0];
+    if (!t) continue;
+    taken.add(t.tripId);
+    const m = nowFor(t), line = lines[t.shape];
+    const frac = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
+    const stopEtas = t.stops.map((name, k) => {
+      const [arr, dep] = t.times[k];
+      const passed = k < t.stops.length - 1 && dep <= m;
+      return { name, arr, dep, passed, eta: passed ? null : arr, km: null };
+    });
+    v.trip = { ...tripOut(t), assumed: true, eta: t.arr, arrDelay: 0, stopEtas,
+      remainingKm: line ? Math.round(line.total * (1 - frac) * 100) / 100 : null };
+    const n = nextInBlock(t, v.mmsi);
+    if (n) { taken.add(n.tripId); const estDep = Math.max(n.dep, t.arr + TURNAROUND_MIN); v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep }; }
   }
   // Boats with no sailing now: the route they were last on, so the board can still show them there.
   for (const v of all) {
