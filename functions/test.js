@@ -364,6 +364,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.deepEqual(legs(L.buildSchedule(g6("1"), now)), ["LSSF San Francisco>Larkspur lk", "TBSF San Francisco>Tiburon tb", "TBSF San Francisco>Tiburon x"],
     "no Larkspur leg, no 'continues to Larkspur', no repositioning trip");
   assert.ok(legs(L.buildSchedule(g6(""), now)).includes("LSSF San Francisco>Tiburon>Larkspur x"), "a real drop-off at Larkspur is still offered");
+  // 511 doesn't actually flag it: the EMPTY_HOPS setting (Tiburon>Larkspur) does the same job.
+  const hops = { emptyHops: L.parseEmptyHops("Tiburon>Larkspur, Larkspur>Tiburon") };
+  assert.deepEqual(L.parseEmptyHops("Tiburon>Larkspur, Larkspur>Tiburon,bad"), [["Tiburon", "Larkspur"], ["Larkspur", "Tiburon"]]);
+  assert.deepEqual(legs(L.buildSchedule(g6(""), now, hops)), ["LSSF San Francisco>Larkspur lk", "TBSF San Francisco>Tiburon tb", "TBSF San Francisco>Tiburon x"]);
 }
 
 // ---- index.js loads and routes 404 ----

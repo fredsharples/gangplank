@@ -151,7 +151,16 @@ const pickup = (st) => String(st.pickup_type ?? "").trim() !== "1";
 const dropOff = (st) => String(st.drop_off_type ?? "").trim() !== "1";
 
 // Builds today's departures for every route, grouped by route + direction.
-function buildSchedule(g, now = new Date()) {
+// "Tiburon>Larkspur,Larkspur>Tiburon" -> [["Tiburon", "Larkspur"], ...]: stretches between
+// consecutive stops that never carry riders though 511 files them inside passenger trips.
+function parseEmptyHops(s) {
+  return String(s || "").split(",").map((x) => x.split(">").map((y) => y.trim())).filter((h) => h.length === 2 && h[0] && h[1]);
+}
+
+// opts.emptyHops: see parseEmptyHops. No sailing is offered across one of those stretches.
+function buildSchedule(g, now = new Date(), opts = {}) {
+  const emptyHops = opts.emptyHops || [];
+  const emptyHop = (a, b) => emptyHops.some(([x, y]) => x === a && y === b);
   const { ymd, weekday } = pacificNow(now);
   const services = activeServices(g, ymd, weekday);
   const stopName = Object.fromEntries(g.stops.map((s) => [s.stop_id, s.stop_name]));
@@ -187,7 +196,7 @@ function buildSchedule(g, now = new Date()) {
     if (sts.length > 2) { multi.push({ sts, names, times, base }); continue; }
     const first = sts[0], last = sts[sts.length - 1];
     // No pickup at the start or no drop-off at the end: a boat repositioning, not a sailing.
-    if (!pickup(first) || !dropOff(last)) continue;
+    if (!pickup(first) || !dropOff(last) || emptyHop(names[0], names[1])) continue;
     const rawFrom = stopName[first.stop_id] || first.stop_id;
     const from = terminalName(rawFrom);
     const to = terminalName(stopName[last.stop_id] || last.stop_id);
@@ -235,8 +244,10 @@ function buildSchedule(g, now = new Date()) {
   for (const { sts, names, times, base } of multi) {
     const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)),
       on: sts.map(pickup), off: sts.map(dropOff) };
+    const empty = names.slice(1).map((n, k) => emptyHop(names[k], n)); // empty[k]: the hop k -> k+1
+    const ride = (i, j) => full.on[i] && full.off[j] && !empty.slice(i, j).some(Boolean);
     for (let i = 0; i < names.length - 1; i++) for (let j = i + 1; j < names.length; j++) {
-      if (!full.on[i] || !full.off[j]) continue; // riders can't board at i or can't get off at j
+      if (!ride(i, j)) continue; // can't board at i, get off at j, or ride the stretch between
       const r = names[i] !== names[j] && routeForPair[[names[i], names[j]].sort().join("|")];
       if (!r) continue;
       let d = Object.values(r.directions).find((x) => x.from === names[i] && x.to === names[j]);
@@ -245,7 +256,7 @@ function buildSchedule(g, now = new Date()) {
         d = r.directions[k] = { id: k, from: names[i], to: names[j], fromStop: sts[i].stop_id, toStop: sts[j].stop_id, path: null, trips: [] };
       }
       d.trips.push({ ...base, headsign: names[names.length - 1], fromStop: sts[i].stop_id, gate: gateOf(sts[i].stop_id), toStop: sts[j].stop_id, arrGate: gateOf(sts[j].stop_id),
-        dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1).filter((_, k) => full.off[j + 1 + k]), board: i, alight: j, full });
+        dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1).filter((_, k) => ride(i, j + 1 + k)), board: i, alight: j, full });
     }
   }
   for (const r of routes) for (const d of Object.values(r.directions)) d.trips.sort((a, b) => a.dep - b.dep);
@@ -768,6 +779,6 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
-  terminalName, activeServices, buildSchedule, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
+  terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   GG_FLEET, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, bulletinLinks, parseBusBulletin, busReplacements,
 };

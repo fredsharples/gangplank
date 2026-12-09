@@ -25,6 +25,8 @@ const EXTRA_MMSIS = defineString("GG_MMSIS", { default: "" }); // optional comma
 const VESSEL_TTL = defineString("VESSEL_TTL_SECONDS", { default: "90" });
 // Gate closures to apply whatever the alerts say, e.g. "C>B": Gate C is closed and boats use B.
 const GATE_OVERRIDES = defineString("GATE_OVERRIDES", { default: "" });
+// Stretches 511 files inside passenger trips that carry no riders (see parseEmptyHops in lib.js).
+const EMPTY_HOPS = defineString("EMPTY_HOPS", { default: "Tiburon>Larkspur,Larkspur>Tiburon" });
 const CONTACT = defineString("NWS_CONTACT", { default: "ggferry-board (contact: you@example.com)" });
 
 const keyOf = (s) => {
@@ -93,8 +95,9 @@ const handlers = {
       }
     }
     // Tomorrow too, so the board can lead with it once today's last boat has gone.
-    const tomorrow = L.buildSchedule(gtfs.data, new Date(Date.now() + 24 * 3600 * 1000));
-    return { ...L.buildSchedule(gtfs.data), tomorrow, feedFetchedAt: new Date(gtfs.at).toISOString() };
+    const opts = { emptyHops: L.parseEmptyHops(EMPTY_HOPS.value()) };
+    const tomorrow = L.buildSchedule(gtfs.data, new Date(Date.now() + 24 * 3600 * 1000), opts);
+    return { ...L.buildSchedule(gtfs.data, new Date(), opts), tomorrow, feedFetchedAt: new Date(gtfs.at).toISOString() };
   },
 
   async live() {

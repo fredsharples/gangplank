@@ -61,9 +61,10 @@ jobs:
           VESSEL_TTL_SECONDS: ${{ vars.VESSEL_TTL_SECONDS }}
           NWS_CONTACT: ${{ vars.NWS_CONTACT }}
           GATE_OVERRIDES: ${{ vars.GATE_OVERRIDES }}
+          EMPTY_HOPS: ${{ vars.EMPTY_HOPS }}
         run: |
           cp .env.example .env
-          for k in GG_OPERATOR_ID MARINE_ZONES GG_MMSIS VESSEL_TTL_SECONDS NWS_CONTACT GATE_OVERRIDES; do
+          for k in GG_OPERATOR_ID MARINE_ZONES GG_MMSIS VESSEL_TTL_SECONDS NWS_CONTACT GATE_OVERRIDES EMPTY_HOPS; do
             v="${!k}"
             [ -n "$v" ] || continue
             grep -v "^$k=" .env > .env.tmp && mv .env.tmp .env
