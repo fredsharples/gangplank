@@ -242,9 +242,9 @@ function buildSchedule(g, now = new Date(), opts = {}) {
   const routeForPair = {};
   for (const r of routes) for (const d of Object.values(r.directions)) if (d.from !== d.to) routeForPair[[d.from, d.to].sort().join("|")] ||= r;
   for (const { sts, names, times, base } of multi) {
-    const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)),
-      on: sts.map(pickup), off: sts.map(dropOff) };
     const empty = names.slice(1).map((n, k) => emptyHop(names[k], n)); // empty[k]: the hop k -> k+1
+    const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)),
+      on: sts.map(pickup), off: sts.map(dropOff), empty };
     const ride = (i, j) => full.on[i] && full.off[j] && !empty.slice(i, j).some(Boolean);
     for (let i = 0; i < names.length - 1; i++) for (let j = i + 1; j < names.length; j++) {
       if (!ride(i, j)) continue; // can't board at i, get off at j, or ride the stretch between
@@ -580,6 +580,30 @@ function gateAt(gates, terminal, xy) {
   return near[0][0];
 }
 
+// Index of the last stop riders can get off at, going no further than a hop that runs empty.
+function passengerEnd(f) {
+  let end = 0;
+  for (let j = 1; j < f.stops.length; j++) {
+    if (f.empty?.[j - 1]) break;
+    if (!f.off || f.off[j]) end = j;
+  }
+  return end || f.stops.length - 1;
+}
+
+// A shape cut short at the last of the given stop positions (found in order along it).
+function cutLine(line, stopXys) {
+  if (!line) return line;
+  let along = 0;
+  for (const xy of stopXys.slice(1)) if (xy) along = project(line, xy, along)?.along ?? along;
+  if (!(along > 0) || along >= line.total) return line;
+  const xy = [], cum = [];
+  for (let i = 0; i < line.xy.length && line.cum[i] < along; i++) { xy.push(line.xy[i]); cum.push(line.cum[i]); }
+  const i = xy.length, f = (along - line.cum[i - 1]) / (line.cum[i] - line.cum[i - 1]);
+  const [ax, ay] = line.xy[i - 1], [bx, by] = line.xy[i];
+  xy.push([ax + f * (bx - ax), ay + f * (by - ay)]); cum.push(along);
+  return { xy, cum, total: along };
+}
+
 // g: loaded GTFS; schedule: buildSchedule(g); vessels: fixes in the common shape.
 // memory (Map mmsi -> block) carries block assignments between calls so docked boats keep theirs.
 // ran (Map tripId -> { mmsi, name, at }) remembers which boat was seen sailing each trip: once a
@@ -600,9 +624,15 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
     if (whole.has(t.tripId)) continue;
     const f = t.full || { stops: t.stops, times: [[t.dep, t.dep], [t.arr, t.arr]], gate: t.gate, gates: [t.gate, t.arrGate ?? null] };
-    whole.set(t.tripId, { tripId: t.tripId, route: r.id, block: t.block, shape: t.shape, stops: f.stops, times: f.times, gate: f.gate,
-      gates: f.gates || [], arrGate: (f.gates || []).at(-1) ?? null,
-      dep: f.times[0][1], arr: f.times[f.times.length - 1][0], from: f.stops[0], to: f.stops[f.stops.length - 1] });
+    // Track a trip only as far as riders can go on it: past its last drop-off, or across a hop that
+    // runs empty (Tiburon -> Larkspur), the boat is repositioning, and a boat bound for Larkspur
+    // shouldn't fit an SF -> Tiburon sailing because the timetable carries on there empty.
+    const n = passengerEnd(f);
+    const stops = f.stops.slice(0, n + 1), times = f.times.slice(0, n + 1), gates = (f.gates || []).slice(0, n + 1);
+    const line = n < f.stops.length - 1 ? cutLine(lines[t.shape], stops.map((s) => terminals[s])) : lines[t.shape];
+    whole.set(t.tripId, { tripId: t.tripId, route: r.id, block: t.block, shape: t.shape, line, stops, times, gate: f.gate,
+      gates, arrGate: gates.at(-1) ?? null,
+      dep: times[0][1], arr: times[times.length - 1][0], from: stops[0], to: stops[stops.length - 1] });
   }
   const trips = [...whole.values()].filter((t) => !skip.has(t.tripId));
   const byBlock = {};
@@ -631,7 +661,10 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
         const course = v.cog ?? v.heading, txy = terminals[dt];
         const toward = txy && (Math.atan2(txy[0] - xy[0], txy[1] - xy[1]) * 180 / Math.PI + 360) % 360;
         const returning = agoMin > 15 && course != null && sog >= 3 && txy && angleOff(course, toward) < 60;
-        if (dkm < 0.5 && !returning) departed = { terminal: dt, agoMin };
+        // It left somewhere between its last stopped fix and its first moving one; after a gap in
+        // the feed those can be many minutes apart, so keep both ends.
+        const earliestAgoMin = Math.max(agoMin, (now - Date.parse(v.stopAt.time)) / 60000);
+        if (dkm < 0.5 && !returning) departed = { terminal: dt, agoMin, earliestAgoMin };
       }
       return { ...v, xy, ageSec, stale: ageSec > (state === "underway" ? STALE_UNDERWAY_MIN : LIVE_MAX_AGE_MIN) * 60,
         nearest: { terminal, km: Math.round(km * 100) / 100 }, state, departed, trip: null, next: null };
@@ -645,8 +678,15 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     if (k < 0 || k === t.stops.length - 1) return false;
     // Not before departure time (GG boats don't leave early), nor so long after it that it's
     // surely a later sailing: a boat that left SF at 4:38 is on the 4:30, not the 3:50.
-    const leftAt = m - v.departed.agoMin, dep = t.times[k][1];
-    return leftAt >= dep - 1 && leftAt <= dep + MAX_MATCH_LATE_MIN;
+    const latest = m - v.departed.agoMin, earliest = m - (v.departed.earliestAgoMin ?? v.departed.agoMin), dep = t.times[k][1];
+    return latest >= dep - 1 && earliest <= dep + MAX_MATCH_LATE_MIN;
+  };
+  // How late the boat left on this sailing, at least: two sailings minutes apart from the same
+  // terminal both fit a boat that left after both, and it's on the later one (SF 5:25 and 5:35; a
+  // boat that left at 5:40 is on the 5:35, and the 5:25's boat left before it was heard).
+  const leftLateMin = (v, t, m) => {
+    const k = v.departed ? t.stops.indexOf(v.departed.terminal) : -1;
+    return k < 0 ? 0 : Math.max(0, m - (v.departed.earliestAgoMin ?? v.departed.agoMin) - t.times[k][1]);
   };
   // Seen leaving this sailing's terminal within its departure window: strong evidence, so the boat
   // may be further off the timetable's drawn track (boats take different lines across open water).
@@ -658,7 +698,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     if (v.state !== "underway" || v.ageSec > MATCH_UNDERWAY_MAX_MIN * 60) continue;
     const course = v.cog ?? v.heading;
     for (const t of trips) {
-      const line = lines[t.shape];
+      const line = t.line;
       const m = nowFor(t) - v.ageSec / 60; // as of the fix
       // Seen pulling away from this sailing's first terminal at or after its departure time: firmer
       // than an earlier match to another boat (e.g. a boat repositioning along the same channel).
@@ -680,7 +720,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
         const kmPerMin = paceKmPerMin(v, t, line);
         if (m + Math.max(0, line.total - p.along) / kmPerMin + DOCKING_MIN < nowFor(t) - 5) continue;
       }
-      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 - (leftHere ? 1 : 0) });
+      cands.push({ v, t, p, line, score: p.d + Math.max(0, -behindKm) * 0.5 + Math.max(0, behindKm) * 0.1 + overdueMin * 0.02 + leftLateMin(v, t, nowFor(t)) * 0.1 - (leftHere ? 1 : 0) });
     }
   }
   cands.sort((a, b) => a.score - b.score);
@@ -795,7 +835,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       .sort((a, b) => a.dep - b.dep)[0];
     if (!t) continue;
     taken.add(t.tripId);
-    const m = nowFor(t), line = lines[t.shape];
+    const m = nowFor(t), line = t.line;
     const frac = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
     const stopEtas = t.stops.map((name, k) => {
       const [arr, dep] = t.times[k];

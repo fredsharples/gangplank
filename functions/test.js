@@ -433,6 +433,45 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at), [{ ...gg, time: new Date("2026-12-01T01:00:00Z").toISOString() }], at)[0].trip, null, "heard 25 min before departure");
 }
 
+// ---- two SF departures 10 min apart: SONOMA left 5:42 (the 5:35 to Tiburon), GOLDEN GATE left
+// ~5:25 unheard (the 5:25 to Larkspur). Was swapped: the 5:35 runs on empty to Larkspur, and 5:42 fit
+// "the 5:25, 17 min late" as well as the 5:35. ----
+{
+  const g9 = {
+    stops: [{ stop_id: "S", stop_name: "San Francisco-Gate B", stop_lat: "37.80", stop_lon: "-122.40" }, { stop_id: "T", stop_name: "Tiburon", stop_lat: "37.87", stop_lon: "-122.45" },
+      { stop_id: "L", stop_name: "Larkspur", stop_lat: "37.95", stop_lon: "-122.50" }],
+    routes: [{ route_id: "LSSF" }, { route_id: "TBSF" }], calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    trips: [["LSSF", "lk525", "B1"], ["TBSF", "x535", "B2"], ["TBSF", "tb", "B3"]].map(([route_id, trip_id, block_id]) => ({ route_id, service_id: "WK", trip_id, direction_id: "0", shape_id: "nw", block_id })),
+    stopTimes: [["tb", "S", "16:00", 1], ["tb", "T", "16:25", 2], ["lk525", "S", "17:25", 1], ["lk525", "L", "18:00", 2], ["x535", "S", "17:35", 1], ["x535", "T", "18:00", 2], ["x535", "L", "18:30", 3]]
+      .map(([trip_id, stop_id, t, seq]) => ({ trip_id, stop_id, arrival_time: t + ":00", departure_time: t + ":00", stop_sequence: String(seq) })),
+    shapes: [[37.80, -122.40], [37.87, -122.45], [37.95, -122.50]]
+      .map(([lat, lon], i) => ({ shape_id: "nw", shape_pt_lat: String(lat), shape_pt_lon: String(lon), shape_pt_sequence: String(i + 1) })),
+  };
+  const at = new Date("2026-12-01T01:50:00Z"); // 5:50 PM
+  const sc = L.buildSchedule(g9, at, { emptyHops: L.parseEmptyHops("Tiburon>Larkspur") });
+  const t = (hhmm) => new Date(`2026-11-30T${hhmm}:00-08:00`).toISOString();
+  const sonoma = { mmsi: "4", name: "SONOMA", lat: 37.83, lon: -122.4214, sog: 18, cog: 330, time: at.toISOString(),
+    stopAt: { lat: 37.80, lon: -122.40, time: t("17:37") }, movingSince: t("17:42") };
+  // Heard at the dock at 5:22, then nothing until 5:38, already out in the bay.
+  const gg = { mmsi: "3", name: "GOLDEN GATE", lat: 37.93, lon: -122.4875, sog: 18, cog: 334, time: at.toISOString(),
+    stopAt: { lat: 37.80, lon: -122.40, time: t("17:22") }, movingSince: t("17:38") };
+  const [s, g] = L.trackVessels(g9, sc, [sonoma, gg], at);
+  assert.equal(s.trip?.tripId, "x535", "SONOMA left 5:42: the 5:35 to Tiburon");
+  assert.equal(s.trip.to, "Tiburon", "tracked only as far as riders go");
+  assert.ok(Math.abs(s.trip.arrDelay) <= 8, `about on time to Tiburon: ${s.trip.arrDelay}`);
+  assert.equal(g.trip?.tripId, "lk525", "GOLDEN GATE: the 5:25 to Larkspur");
+  assert.ok(Math.abs(g.trip.arrDelay) <= 8, `about on time to Larkspur: ${g.trip.arrDelay}`);
+  // Even where both sailings go the same way, a boat that left at 5:42 is on the 5:35 (a bit ahead of
+  // its timetable), not the 5:25 17 min late: that one's boat left before this one was heard.
+  const fast = { ...sonoma, lat: 37.855, lon: -122.4393, sog: 25 };
+  assert.equal(L.trackVessels(g9, L.buildSchedule(g9, at), [fast], at)[0].trip?.tripId, "x535", "left 5:42: the 5:35");
+  // Heard at the dock at 5:22, next at 5:53 nearly at Larkspur: it left any time in between (the
+  // 5:25), not at 5:53, which no sailing fits.
+  const at2 = new Date("2026-12-01T01:54:00Z");
+  const quiet = { ...gg, lat: 37.94, lon: -122.4938, time: new Date(at2 - 60000).toISOString(), movingSince: t("17:53") };
+  assert.equal(L.trackVessels(g9, L.buildSchedule(g9, at2), [quiet], at2)[0].trip?.tripId, "lk525", "silent from the dock: still the 5:25");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");
