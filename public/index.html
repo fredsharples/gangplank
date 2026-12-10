@@ -174,8 +174,12 @@ const short = (n) => String(n).replace(/\s*Ferry Terminal[^(]*/i, "").replace(/,
 const dirKey = (d) => d.id ? `${d.id}|${d.from}` : d.from; // id = GTFS direction; from keeps old saved choices sane
 
 // ---------- data ----------
-async function api(name) {
-  const r = await fetch(`/api/${name}`, { headers: { Accept: "application/json" } });
+// fresh: go past the browser's and the CDN's 30 s copies (the refresh button, and retries after a
+// failed or partial load). A request that hangs (e.g. on a cold start) is given up after 25 s.
+async function api(name, fresh = false) {
+  const r = await fetch(`/api/${name}${fresh ? `?t=${Date.now()}` : ""}`, {
+    headers: { Accept: "application/json" }, cache: fresh ? "no-store" : "default", signal: AbortSignal.timeout(25000),
+  });
   if (!r.ok) throw new Error(`${name} ${r.status}`);
   return r.json();
 }
@@ -217,22 +221,30 @@ function holdVessels(v) {
   return { ...v, vessels, held: held.length };
 }
 
-async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"]) {
+// Parts that failed, or came back partial (boats not yet matched to sailings), are fetched again
+// fresh after RETRY_S seconds, rather than waiting for the next minute's refresh.
+const RETRY_S = [3, 8, 20, 45];
+let retryTimer = null, retryN = 0;
+async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"], { fresh = false } = {}) {
   document.querySelector("#refresh .ri").classList.add("spin");
-  const res = await Promise.allSettled(parts.map(api));
-  parts.forEach((p, i) => {
-    const r = res[i];
-    if (r.status !== "fulfilled") return;
-    const v = r.value;
+  clearTimeout(retryTimer);
+  const failed = [];
+  // Each part is shown as soon as it arrives: a slow one (often vessels) doesn't hold up the rest.
+  await Promise.all(parts.map(async (p) => {
+    let v;
+    try { v = await api(p, fresh); } catch { failed.push(p); return; }
     if (p === "schedule") state.schedule = v;
     if (p === "live") state.live = v.predictions || [];
     if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [], state.buses = v.buses || {};
     if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
-    if (p === "vessels") state.vessels = holdVessels(v);
-  });
-  if (!state.schedule && res[parts.indexOf("schedule")]?.status === "rejected") {
-    Object.assign(state, demoData(), { demo: true });
-  }
+    if (p === "vessels") { state.vessels = holdVessels(v); if (v.degraded) failed.push(p); }
+    if (state.schedule) render();
+  }));
+  const retrying = failed.length && retryN < RETRY_S.length;
+  if (retrying) retryTimer = setTimeout(() => load(failed, { fresh: true }), RETRY_S[retryN++] * 1000);
+  else if (!failed.length) retryN = 0;
+  // Only fall back to the demo board once the schedule has failed every retry.
+  if (!state.schedule && failed.includes("schedule") && !retrying) Object.assign(state, demoData(), { demo: true });
   state.loadedAt = new Date().toISOString();
   document.querySelector("#refresh .ri").classList.remove("spin");
   render();
@@ -697,7 +709,7 @@ function render() {
 // ---------- events + polling ----------
 $("routes").addEventListener("click", (e) => { const b = e.target.closest("button[data-route]"); if (!b) return; state.route = b.dataset.route; store.set("route", state.route); state.dir = null; state.day = null; render(); });
 $("dirs").addEventListener("click", (e) => { const b = e.target.closest("button[data-from]"); if (!b) return; state.dir = b.dataset.from; store.set("dir", state.dir); render(); });
-$("refresh").addEventListener("click", () => load());
+$("refresh").addEventListener("click", () => { retryN = 0; load(undefined, { fresh: true }); });
 $("daytog").addEventListener("click", (e) => { const b = e.target.closest("button[data-day]"); if (!b) return; state.day = b.dataset.day; renderBoard(); renderChips(); renderMarine(); drawGate(); });
 document.addEventListener("click", (e) => {
   const a = e.target.closest(".boatlink"); if (!a) return;

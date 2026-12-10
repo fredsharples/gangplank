@@ -230,7 +230,10 @@ const handlers = {
     if (logOpen) await saveSailingLog().catch((err) => console.error("vessels: save sailing log", err));
     for (const v of vessels) if (v.atGate) (gatesSeen[v.nearest.terminal] ||= {})[v.atGate] = v.time;
     const ran = Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name || r.mmsi]));
-    return { ...raw, vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN };
+    // Without the timetable (e.g. the first request after a cold start, if the feed failed) boats
+    // can't be matched to sailings: say so, so the page retries and nothing caches this answer.
+    const degraded = !(sched && gtfs.data);
+    return { ...raw, vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN, ...(degraded ? { degraded } : {}) };
   },
 };
 
@@ -430,7 +433,8 @@ exports.api = onRequest(
     if (!handler) return res.status(404).json({ error: "unknown endpoint", endpoints: Object.keys(handlers) });
     try {
       const data = await handler();
-      res.set("Cache-Control", `public, max-age=30, s-maxage=${TTL_HEADER[name]}`);
+      // A partial or stale answer is served but never cached: the next request should try again.
+      res.set("Cache-Control", data && (data.degraded || data.stale) ? "no-store" : `public, max-age=30, s-maxage=${TTL_HEADER[name]}`);
       res.json(data);
     } catch (err) {
       res.set("Cache-Control", "no-store");
