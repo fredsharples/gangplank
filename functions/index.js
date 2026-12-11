@@ -192,6 +192,8 @@ const handlers = {
       gates = sched.gates || [];
       const routes = sched.routes.map((x) => ({ id: x.id, terminals: [...new Set(x.directions.flatMap((d) => [d.from, d.to]))] }));
       gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routes);
+      // Ferry rider alerts GG emails out and links from that page (e.g. a Larkspur parking closure).
+      for (const p of await ggBulletins().catch(() => [])) { const a = L.parseBulletinNotice(p.html, p.url, routes); if (a) gg.push(a); }
     } catch (err) { console.error("alerts: goldengate.org", err); }
     const alerts = L.mergeAlerts(r.alerts, gg);
     return { ...r, alerts, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings() };
@@ -265,23 +267,28 @@ function ggAlertsPage() {
     }
   });
 }
+// The rider-alert bulletins the Service Alerts page links: [{ url, html }], fetched again only
+// when the page is (hourly), in parallel.
+async function ggBulletins() {
+  const page = await ggAlertsPage();
+  const key = `bulletins ${page.at}`;
+  for (const k of cache.keys()) if (k.startsWith("bulletins ") && k !== key) cache.delete(k);
+  const { pages } = await cached(key, GG_PAGE_MAX_AGE_MIN * 60, async () => {
+    const got = await Promise.all(L.bulletinLinks(page.html).slice(0, 8).map(async (url) => {
+      try { return { url, html: await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text() }; }
+      catch (err) { console.error("bulletin", url, err); return null; }
+    }));
+    return { pages: got.filter(Boolean) };
+  });
+  return pages;
+}
+
 async function busSailings() {
   try {
     const sched = await handlers.schedule();
     const names = [...new Set(sched.routes.flatMap((r) => r.directions.flatMap((d) => [d.from, d.to])))];
-    const page = await ggAlertsPage();
-    const key = `bulletins ${page.at}`; // read the bulletins again whenever the page is fetched again
-    for (const k of cache.keys()) if (k.startsWith("bulletins ") && k !== key) cache.delete(k);
-    const { bulletins } = await cached(key, GG_PAGE_MAX_AGE_MIN * 60, async () => {
-      const out = [];
-      for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
-        try {
-          const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);
-          if (b && b.sailings.some((s) => s.mode === "bus")) out.push({ ...b, url });
-        } catch (err) { console.error("bulletin", url, err); }
-      }
-      return { bulletins: out };
-    });
+    const bulletins = (await ggBulletins()).map((p) => { const b = L.parseBusBulletin(p.html, names); return b && { ...b, url: p.url }; })
+      .filter((b) => b && b.sailings.some((s) => s.mode === "bus"));
     return Object.fromEntries([sched, sched.tomorrow].map((s) => [s.serviceDate, L.busReplacements(s, bulletins)]));
   } catch (err) {
     console.error("busSailings", err);

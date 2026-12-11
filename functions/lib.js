@@ -536,6 +536,31 @@ function bulletinLinks(html) {
 }
 // -> { month, day, sailings: [{ from, to, dep, mode }], pickups: [{ terminal, at }], maxMin } or null.
 // terminals: known terminal names, to read "Bus pickup location in San Francisco Embarcadero & Washington".
+// A GG rider-alert bulletin (GovDelivery) as a board alert, if it's about the ferry and still
+// current: dated today or later ("Friday, 12/11", "Effective 12/13"), or undated and sent in the
+// last 3 days. routes: [{ id, terminals }], as for parseGgFerryAlerts. -> alert or null.
+const FERRY_WORDS = /\b(ferry|ggferry|larkspur|sausalito|tiburon|angel island)\b/i;
+function parseBulletinNotice(html, url, routes = [], now = new Date()) {
+  const lines = htmlLines(html);
+  const sentAt = lines.findIndex((l) => /sent this bulletin at/i.test(l));
+  const title = (lines.find((l) => /rider alert/i.test(l) && !/sent this bulletin/i.test(l)) || lines[sentAt - 1] || "").replace(/\s+,/g, ",").trim();
+  if (!title || !FERRY_WORDS.test(title)) return null; // bus-only bulletins aren't for this board
+  const sent = (lines[sentAt] || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  const today = pacificNow(now).ymd;
+  const dm = title.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+  if (dm) {
+    const year = sent ? +sent[3] + (+dm[1] < +sent[1] ? 1 : 0) : +today.slice(0, 4); // a January date sent in December
+    if (`${year}${dm[1].padStart(2, "0")}${dm[2].padStart(2, "0")}` < today) return null;
+  } else if (!sent || now - new Date(+sent[3], +sent[1] - 1, +sent[2]) > 3 * 86400000) return null;
+  const end = lines.findIndex((l, i) => i > sentAt && /^(-{3,}|for trip-planning|update your subscriptions)/i.test(l));
+  const body = lines.slice(sentAt + 1, end > sentAt ? end : sentAt + 6).join("\n").trim();
+  const id = (String(url).match(/bulletins\/([0-9a-z]+)/i) || [])[1] || url;
+  const text = `${title} ${body}`.toLowerCase();
+  const hit = routes.filter((r) => r.terminals.some((t) => t !== "San Francisco" && text.includes(t.toLowerCase())));
+  return { id: `gd-${id}`, header: title, description: body, url: String(url).replace(/\?.*$/, ""), effect: null, periods: [],
+    informed: hit.length ? hit.map((r) => ({ agency: null, route: r.id, stop: null })) : [], source: "Golden Gate rider alert" };
+}
+
 function parseBusBulletin(html, terminals = []) {
   const lines = htmlLines(html);
   const dateLine = lines.find((l) => /rider alert/i.test(l) && !/sent this bulletin/i.test(l) && /\b\d{1,2}\/\d{1,2}\b/.test(l));
@@ -1018,5 +1043,5 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBulletinNotice, parseBusBulletin, busReplacements,
 };
