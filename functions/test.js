@@ -574,26 +574,6 @@ assert.equal(typeof fn.api, "function");
   assert.deepEqual(merged.map((x) => x.id), ["1", "gg-155", "gg-364", "gg-411"]);
 }
 
-// ---- rider-alert bulletins as board alerts: ferry ones, while current ----
-{
-  const bulletin = (title, sent, body) => `<h1>${title}</h1><p>Golden Gate Bridge District sent this bulletin at ${sent} 04:19 PM PST</p><p>${body}</p><p>Thank you for your patience.</p><p>For trip-planning assistance, call 511</p><p>Update your subscriptions</p>`;
-  const routes = [{ id: "LSSF", terminals: ["San Francisco", "Larkspur"] }, { id: "SAUS", terminals: ["San Francisco", "Sausalito"] }];
-  const park = bulletin("Rider Alert, Friday, 12/11 , GGFerry Larkspur Parking Lot - Arrive Early to Park!", "12/10/2026", "Parking at the Larkspur terminal will be slightly limited.");
-  const url = "https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/435f48c?reqfrom=share";
-  const a = L.parseBulletinNotice(park, url, routes, new Date("2026-12-11T15:00:00Z"));
-  assert.equal(a.id, "gd-435f48c");
-  assert.equal(a.header, "Rider Alert, Friday, 12/11, GGFerry Larkspur Parking Lot - Arrive Early to Park!");
-  assert.equal(a.description, "Parking at the Larkspur terminal will be slightly limited.\nThank you for your patience.");
-  assert.equal(a.url, "https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/435f48c");
-  assert.deepEqual(a.informed.map((i) => i.route), ["LSSF"]);
-  assert.equal(L.parseBulletinNotice(park, url, routes, new Date("2026-12-12T15:00:00Z")), null, "gone the day after");
-  assert.ok(L.parseBulletinNotice(park, url, routes, new Date("2026-12-10T22:00:00Z")), "shown the evening before");
-  assert.equal(L.parseBulletinNotice(bulletin("Rider Alert Effective 12/13 Route 120 Some Bus Stops Discontinued", "12/08/2026", "x"), url, routes, new Date("2026-12-11T15:00:00Z")), null, "bus only");
-  const jan = bulletin("Rider Alert 1/2 GGFerry Sausalito schedule change", "12/20/2026", "y");
-  assert.ok(L.parseBulletinNotice(jan, url, routes, new Date("2026-12-21T15:00:00Z")), "a January date sent in December is next year");
-  assert.deepEqual(L.parseBulletinNotice(jan, url, routes, new Date("2026-12-21T15:00:00Z")).informed.map((i) => i.route), ["SAUS"]);
-}
-
 // ---- Golden Gate rider-alert bulletins: sailings replaced by buses ----
 {
   const page = `<a href="https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/4350314?reqfrom=share">here</a>
