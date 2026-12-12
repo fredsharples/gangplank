@@ -687,6 +687,9 @@ assert.equal(typeof fn.api, "function");
   assert.deepEqual([c2.trip.tripId, c2.trip.eta, c2.next.tripId], ["w1", 563, "w2"], "same sailing and estimate as without AIS");
   assert.ok(c2.trip.remainingKm < carina.trip.remainingKm, "measured from the fresher position");
   assert.deepEqual([p2.source, p2.lat, p2.sog], ["511", 37.7944, null]);
+  // 511 says "at stop" for a boat that is 4 km out: shown as heading in, not docked.
+  const far = L.siriVessels(preds.map((p) => (p.vehicle === "Pyxis" ? { ...p, lat: 37.80, lon: -122.345 } : p)), sb, gs, at)[1];
+  assert.deepEqual([far.state, far.approaching, far.next.tripId], ["underway", "San Francisco", "o1"]);
   assert.equal(L.aisFixFor("Carina", 37.793, -122.33, "2026-11-30T17:11:00Z", fixes, at), null, "511's report is the newer one");
   assert.ok(L.inBox(37.663, -122.377, L.AIS_BOX) && L.inBox(38.10, -122.263, L.AIS_BOX) && L.inBox(37.9447, -122.5084, L.AIS_BOX));
 }

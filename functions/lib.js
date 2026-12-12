@@ -595,6 +595,7 @@ function applyFleetAisMessage(state, msg, names = SB_FLEET) {
 // The AIS fix to show for a boat 511 reported at (lat, lon) at `time`: same name, newer, still live,
 // and no farther from 511's position than the boat could have sailed since (another vessel can
 // share a name like LYRA). Null when 511's own position should stand.
+const AT_STOP_KM = 0.8;
 const AIS_SLACK_KM = 2, AIS_KM_PER_MIN = 1.3; // ~42 kn
 function aisFixFor(name, lat, lon, time, fixes, now = new Date()) {
   const want = normName(name), t0 = Date.parse(time), at = toXY(lat, lon);
@@ -1191,15 +1192,18 @@ function siriVessels(predictions, schedule, g, now = new Date(), fixes = []) {
     const xy = toXY(at.lat, at.lon);
     const [terminal, km] = terminals.map(([n, q]) => [n, Math.hypot(q[0] - xy[0], q[1] - xy[1])]).sort((a, b) => a[1] - b[1])[0] || [null, Infinity];
     const ageSec = Math.max(0, Math.round((now - Date.parse(time)) / 1000));
+    // 511 can say "at stop" for a boat still sailing in to start its run; believe that only at the dock.
+    const dock = terminals.find(([n]) => n === t.stops[c0.k]);
+    const atStop = c0.atStop && (!dock || Math.hypot(dock[1][0] - xy[0], dock[1][1] - xy[1]) < AT_STOP_KM);
     const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: fix ? fix.source || "AIS" : "511", via: "511",
       lat: at.lat, lon: at.lon, sog: fix?.sog ?? null, cog: fix?.cog ?? null, heading: fix?.heading ?? null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
-      nearest: { terminal, km: Math.round(km * 100) / 100 }, state: c0.atStop ? "docked" : "underway", trip: null, next: null };
+      nearest: { terminal, km: Math.round(km * 100) / 100 }, state: atStop ? "docked" : "underway", trip: null, next: null };
     const m = t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes;
     if (c0.k === 0) {
       // Still to leave the first stop: tied up there, or on its way in to start the run.
-      const estDep = Math.max(t.dep, minNear(c0.expectedDep, t.dep) ?? t.dep, c0.atStop && m > t.dep ? m : 0);
+      const estDep = Math.max(t.dep, minNear(c0.expectedDep, t.dep) ?? t.dep, atStop && m > t.dep ? m : 0);
       v.next = { ...tripOut(t), estDep, depDelay: estDep - t.dep };
-      if (!c0.atStop) v.approaching = t.from;
+      if (!atStop) v.approaching = t.from;
     } else {
       const line = lines[t.shape], p = line && project(line, xy);
       const stopEtas = t.stops.map((n, k) => {
@@ -1210,7 +1214,7 @@ function siriVessels(predictions, schedule, g, now = new Date(), fixes = []) {
       const eta = stopEtas.at(-1).eta;
       const end = terminals.find(([n]) => n === t.to);
       const remainingKm = p && p.d < 1.5 ? Math.max(0, line.total - p.along) : end ? Math.hypot(end[1][0] - xy[0], end[1][1] - xy[1]) : 0;
-      if (!fix && p && p.d < 1.5 && !c0.atStop) v.cog = v.heading = Math.round(p.bearing);
+      if (!fix && p && p.d < 1.5 && !atStop) v.cog = v.heading = Math.round(p.bearing);
       v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
       const n = t.block && byBlock[t.block].find((x) => x.dep > t.dep);
       if (n) { const estDep = Math.max(n.dep, eta + TURNAROUND_MIN); v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep }; }
