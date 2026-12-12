@@ -1,11 +1,11 @@
-# Gangplank: Golden Gate Ferry board
+# Gangplank: Bay ferry board
 
-A mobile-first page for Golden Gate Ferry riders on the Larkspur, Sausalito and Tiburon runs to San Francisco (Angel Island too). For each sailing it answers: when is it scheduled, when will it actually go (estimated from the boat's live position), and which boat it is. Link straight to a route with `?route=larkspur`, `?route=sausalito` or `?route=tiburon`. It shows:
+A mobile-first page for riders of Golden Gate Ferry (Larkspur, Sausalito, Tiburon, Angel Island) and San Francisco Bay Ferry (Vallejo, Richmond, Oakland & Alameda, Alameda Seaplane, Harbor Bay, South San Francisco and the Oakland Alameda water shuttle). For each sailing it answers: when is it scheduled, when will it actually go (estimated from the boat's live position), and which boat it is. Link straight to a route with `?route=larkspur`, `?route=sausalito`, `?route=vallejo` and so on. It shows:
 
 - **Today's departures** from 511's GTFS feed, combined with 511 real-time predictions ("6 min late", "in 18 min"). You can switch routes and directions, and the page remembers your choice.
-- **Live vessel positions** on a map, plus a list showing speed, heading and age of each fix.
+- **Live vessel positions** on a map, plus a list showing speed, heading and age of each fix. Golden Gate's boats come from AIS and are matched to sailings by the tracker. SF Bay Ferry reports its own through 511 (which boat, where, on which sailing), so nothing is inferred for them.
 - **Golden Gate Ferry service alerts** from 511, plus the ferry alerts on Golden Gate's own [Service Alerts page](https://www.goldengate.org/service-alerts/), such as ticketing, parking and king tides. An alert both sources publish is shown once. Alerts that affect the route you're viewing are highlighted.
-- **SF Bay marine alerts** from the National Weather Service for zone PZZ530 (SF Bay north of the Bay Bridge, where every Golden Gate ferry sails). Advisories that fall outside sailing hours are shown muted. This includes Small Craft Advisories, Gale Warnings and Special Marine Warnings.
+- **SF Bay marine alerts** from the National Weather Service for zones PZZ530 and PZZ531 (SF Bay north and south of the Bay Bridge); each route shows the advisories for the water it crosses. Advisories that fall outside sailing hours are shown muted. This includes Small Craft Advisories, Gale Warnings and Special Marine Warnings.
 
 The page refreshes live data every minute while it's open, and alerts every 5 minutes.
 
@@ -45,7 +45,7 @@ Then open `https://<project>.web.app` and add it to your home screen.
 
 ## Rate limits and caching
 
-511 allows about 60 requests an hour per key. The function runs as a single instance (`maxInstances: 1`) with an in-memory cache, and the Hosting CDN caches responses too. That keeps usage to about 30 StopMonitoring calls and 12 alert calls per hour, however many times you reload. The GTFS timetable is downloaded at most once every 8 hours (`GTFS_MAX_AGE_H` in `index.js`): the zip is kept in Firestore (`cache/gtfs`, split into parts under 1 MiB), and every function and instance shares that copy. If a 511 call fails, the function serves the last good copy, marked `stale`.
+511 allows about 60 requests an hour per key. The function runs as a single instance (`maxInstances: 1`) with an in-memory cache, and the Hosting CDN caches responses too. That keeps usage to about 36 StopMonitoring calls (SF Bay Ferry every 2 minutes; Golden Gate, which publishes no predictions, every 10) and 12 alert calls per hour, however many times you reload. The GTFS timetable is downloaded at most once every 8 hours (`GTFS_MAX_AGE_H` in `index.js`): the zip is kept in Firestore (`cache/gtfs` for Golden Gate and `cache/gtfsSB` for SF Bay Ferry, split into parts under 1 MiB), and every function and instance shares that copy. If a 511 call fails, the function serves the last good copy, marked `stale`.
 
 Golden Gate's Service Alerts page is fetched at most once an hour (`GG_PAGE_MAX_AGE_MIN` in `index.js`). The copy is kept in Firestore (`cache/ggAlertsPage`) and shared by every function and instance. The page's ferry alerts and its rider-alert bulletins (sailings replaced by buses) both come from that copy. If the site doesn't answer, the last copy is used.
 

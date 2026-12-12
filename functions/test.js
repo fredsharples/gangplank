@@ -30,7 +30,7 @@ const fromSaus = saus.directions.find((d) => d.from.startsWith("Sausalito"));
 assert.deepEqual(fromSaus.trips.map((t) => t.tripId), ["t1"]);
 assert.equal(fromSaus.trips[0].dep, 460);
 assert.equal(fromSaus.trips[0].bikes, true);
-const fromSF = saus.directions.find((d) => d.from === "San Francisco Ferry Terminal"); // ", Gate E" stripped
+const fromSF = saus.directions.find((d) => d.from === "San Francisco"); // ", Gate E" and "Ferry Terminal" stripped
 assert.deepEqual(fromSF.trips.map((t) => [t.tripId, t.dep, t.arr]), [["t2", 510, 535], ["t0", 1435, 1460]]); // sorted by stop_sequence, past-midnight kept
 assert.ok(!saus.directions.some((d) => d.trips.some((t) => t.tripId === "t3")), "weekend trip excluded on Monday");
 // Thanksgiving swap via calendar_dates
@@ -603,6 +603,73 @@ assert.equal(typeof fn.api, "function");
   assert.equal(r.c.pickup, "Embarcadero & Washington");
   assert.equal(r.a.pickup, null);
   assert.deepEqual(L.busReplacements(sched("20261205"), [b]), {}, "other days untouched");
+}
+
+// ---- a second operator (San Francisco Bay Ferry): long stop names, loops, boats reported via 511 ----
+{
+  assert.equal(L.terminalName("San Francisco Ferry Building Gate E"), "San Francisco");
+  assert.equal(L.terminalName("Main Street Alameda Ferry Terminal"), "Alameda Main St");
+  assert.equal(L.terminalName("Oakland Jack London Square Water Shuttle Dock"), "Jack London Square");
+  assert.equal(L.terminalName("South San Francisco Ferry Terminal"), "South San Francisco");
+  assert.equal(L.terminalName("San Francisco-Gate B"), "San Francisco");
+  assert.equal(L.terminalName("Tiburon-No Service to Angel Island"), "Tiburon");
+
+  const stop = (stop_id, stop_name, stop_lat, stop_lon) => ({ stop_id, stop_name, stop_lat: String(stop_lat), stop_lon: String(stop_lon) });
+  const gs = {
+    agency: [{ agency_id: "SB", agency_name: "San Francisco Bay Ferry" }],
+    stops: [stop("F", "San Francisco Ferry Building Gate G", 37.7944, -122.3909), stop("O", "Oakland Ferry Terminal", 37.7951, -122.2798),
+      stop("A", "Main Street Alameda Ferry Terminal", 37.7908, -122.2940), stop("gateg", "Gate G", 37.7940, -122.3915)],
+    routes: [{ route_id: "OA", route_long_name: "Oakland & Alameda" }],
+    calendar: [{ service_id: "WK", monday: "1", start_date: "20260101", end_date: "20271231" }], calendarDates: [],
+    // w1: SF -> Alameda; w2 (same boat, 5 min later): Alameda -> Oakland -> SF; o1: SF -> Oakland direct.
+    trips: [["w1", "0", "L1"], ["w2", "1", "L1"], ["o1", "0", "L2"]].map(([trip_id, direction_id, block_id]) => ({ route_id: "OA", service_id: "WK", trip_id, direction_id, block_id, shape_id: "s" })),
+    stopTimes: [["w1", "F", "09:00", 1], ["w1", "A", "09:20", 2], ["w2", "A", "09:25", 1], ["w2", "O", "09:35", 2], ["w2", "F", "10:00", 3], ["o1", "F", "12:00", 1], ["o1", "O", "12:25", 2]]
+      .map(([trip_id, stop_id, t, seq]) => ({ trip_id, stop_id, arrival_time: t + ":00", departure_time: t + ":00", stop_sequence: String(seq) })),
+    shapes: [],
+  };
+  const at = new Date("2026-11-30T17:10:00Z"); // Monday 9:10 AM
+  const sb = L.buildSchedule(gs, at, { through: true });
+  const oa = sb.routes[0];
+  assert.equal(oa.operator, "SB");
+  assert.equal(oa.operatorName, "San Francisco Bay Ferry");
+  const dirs = Object.fromEntries(oa.directions.map((d) => [`${d.from}>${d.to}`, d]));
+  // SF -> Alameda and SF -> Oakland share direction_id 0 but are separate directions.
+  assert.deepEqual(Object.keys(dirs).sort(), ["Alameda Main St>San Francisco", "San Francisco>Alameda Main St", "San Francisco>Oakland", "Oakland>San Francisco"].sort(),
+    "the 10-minute Alameda -> Oakland hop isn't a direction of its own");
+  // Riders for Oakland stay aboard the 9:00 through Alameda: one sailing made of two trips.
+  const thru = dirs["San Francisco>Oakland"].trips[0];
+  assert.deepEqual([thru.tripId, thru.through, thru.dep, thru.arr, thru.stops.join(">"), thru.gate], ["w1", "w2", 540, 575, "San Francisco>Alameda Main St>Oakland", "G"]);
+  assert.equal(dirs["San Francisco>Oakland"].trips[1].tripId, "o1");
+  // Alameda -> SF has no route of its own: it goes on the trip's own route.
+  assert.deepEqual(dirs["Alameda Main St>San Francisco"].trips.map((t) => [t.tripId, t.dep, t.arr]), [["w2", 565, 600]]);
+  assert.ok(!L.buildSchedule(gs, at).routes[0].directions.some((d) => d.trips.some((t) => t.through)), "through sailings only when asked for");
+  assert.deepEqual(sb.gates.map((x) => [x.terminal, x.gate]), [["San Francisco", "G"]], "walkway entrances named Gate aren't gates");
+  assert.deepEqual(Object.keys(sb.terminals).sort(), ["Alameda Main St", "Oakland", "San Francisco"]);
+  assert.deepEqual(L.marineZonesFor(oa, sb.terminals), ["PZZ531"], "Oakland and Alameda are south of the Bay Bridge");
+  assert.deepEqual(L.marineZonesFor({ directions: [{ from: "San Francisco", to: "Larkspur" }] }, { Larkspur: [37.9447, -122.5084] }), ["PZZ530"]);
+  const both = L.combineSchedules([{ ...sched, tomorrow: sched }, { ...sb, tomorrow: sb }]);
+  assert.deepEqual(both.routes.map((r) => r.id), [...sched.routes.map((r) => r.id), "OA"]);
+  assert.equal(both.tomorrow.routes.length, both.routes.length);
+
+  // 511 StopMonitoring: the operator names the boat on each sailing, with its position.
+  const visit = (trip, stopId, stopName, o) => ({ RecordedAtTime: "2026-11-30T17:09:30Z", MonitoredVehicleJourney: {
+    LineRef: "OA", OperatorRef: "SB", FramedVehicleJourneyRef: { DatedVehicleJourneyRef: trip }, VehicleRef: o.boat || null,
+    VehicleLocation: o.boat ? { Latitude: String(o.lat), Longitude: String(o.lon) } : null,
+    MonitoredCall: { StopPointRef: stopId, StopPointName: stopName, VehicleAtStop: o.atStop ? "true" : "false",
+      AimedArrivalTime: o.aimed, ExpectedArrivalTime: o.expArr || null, AimedDepartureTime: o.aimed, ExpectedDepartureTime: o.expDep || null } } });
+  const preds = L.parseStopMonitoring({ ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: [
+    visit("w1", "A", "Main Street Alameda Ferry Terminal", { boat: "Carina", lat: 37.7930, lon: -122.33, aimed: "2026-11-30T17:20:00Z", expArr: "2026-11-30T17:23:00Z" }),
+    visit("o1", "F", "San Francisco Ferry Building Gate G", { boat: "Pyxis", lat: 37.7944, lon: -122.3909, atStop: true, aimed: "2026-11-30T20:00:00Z", expDep: "2026-11-30T20:00:00Z" }),
+    visit("w2", "A", "Main Street Alameda Ferry Terminal", { aimed: "2026-11-30T17:25:00Z", expDep: "2026-11-30T17:25:00Z" }), // no boat named yet
+  ] } } });
+  assert.deepEqual([preds[0].vehicle, preds[0].lat, preds[0].atStop, preds[1].atStop, preds[2].lat], ["Carina", 37.793, false, true, null]);
+  const [carina, pyxis, ...rest] = L.siriVessels(preds, sb, gs, at);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([carina.name, carina.operator, carina.source, carina.state, carina.sog], ["CARINA", "SB", "511", "underway", null]);
+  assert.deepEqual([carina.trip.tripId, carina.trip.eta, carina.trip.arrDelay], ["w1", 563, 3], "under way on w1, 3 min late by the operator's own estimate");
+  assert.deepEqual(carina.trip.stopEtas.map((e) => [e.name, e.passed, e.eta]), [["San Francisco", true, null], ["Alameda Main St", false, 563]]);
+  assert.deepEqual([carina.next.tripId, carina.next.estDep], ["w2", 568], "then w2, after a 5 min turnaround");
+  assert.deepEqual([pyxis.state, pyxis.trip, pyxis.next.tripId, pyxis.next.depDelay, pyxis.nearest.terminal], ["docked", null, "o1", 0, "San Francisco"]);
 }
 
 console.log("all tests passed");
