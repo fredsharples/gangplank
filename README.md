@@ -1,4 +1,4 @@
-# Gangplank: Bay ferry board
+# Gangplank: San Francisco Ferry
 
 A mobile-first page for riders of Golden Gate Ferry (Larkspur, Sausalito, Tiburon, Angel Island) and San Francisco Bay Ferry (Vallejo, Richmond, Oakland & Alameda, Alameda Seaplane, Harbor Bay, South San Francisco and the Oakland Alameda water shuttle). For each sailing it answers: when is it scheduled, when will it actually go (estimated from the boat's live position), and which boat it is. Link straight to a route with `?route=larkspur`, `?route=sausalito`, `?route=vallejo` and so on. It shows:
 

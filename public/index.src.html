@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2b3a40">
-<title>Gangplank: Bay ferry board</title>
+<title>San Francisco Ferry</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet">
@@ -298,7 +298,7 @@ function renderHeader() {
   }
   $("dirs").innerHTML = dirs.map((d) => `<button type="button" data-from="${esc(dirKey(d))}" aria-pressed="${dirKey(d) === state.dir}">${esc(short(d.from))} → ${esc(short(d.to))}</button>`).join("");
   $("dirs").hidden = dirs.length < 2;
-  document.title = route ? `${routeName(route)} ferry` : "Gangplank: Bay ferry board";
+  document.title = route ? `San Francisco Ferry: ${routeName(route)}` : "San Francisco Ferry";
 }
 
 // ---------- live boats (server matches each to its trip: see trackVessels in functions/lib.js) ----------
@@ -433,7 +433,7 @@ function renderBoard() {
   $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips` : "";
   if (!dir) { $("board").innerHTML = `<li class="empty">${state.schedule ? "No sailings scheduled today on this route." : "Loading the schedule…"}</li>`; $("earlier").innerHTML = ""; return; }
   const n = nowMin();
-  const alertForRoute = opAlerts(route).some((a) => (a.informed || []).some((i) => i.route === route.id));
+  const alertForRoute = routeAlerts(route).some((a) => (a.informed || []).some((i) => i.route === route.id));
   const rows = dir.trips.map((t) => {
     const p = predictionFor(t, dir);
     const eff = t.dep + (p ? p.delay : 0);
@@ -554,13 +554,12 @@ function renderTomorrow(route, todayDone, earlierHtml) {
 
 function renderChips() {
   const route = currentRoute();
-  const mine = opAlerts(route);
-  const hits = mine.filter((a) => !route || !(a.informed || []).length || (a.informed || []).some((i) => i.route === route.id || (!i.route && !i.stop)));
+  const mine = routeAlerts(route);
   const marine = routeAdvisories(route).filter(advisoryHitsShownDay);
   const sca = marine.filter((m) => m.smallCraft);
   const other = marine.filter((m) => !m.smallCraft);
   const c = [];
-  c.push(mine.length ? `<a class="chip${hits.length ? " warn" : ""}" href="#alerts">${mine.length} ferry alert${mine.length > 1 ? "s" : ""}</a>` : `<a class="chip" href="#alerts"><span class="dot"></span>No ferry alerts</a>`);
+  c.push(mine.length ? `<a class="chip warn" href="#alerts">${mine.length} ferry alert${mine.length > 1 ? "s" : ""}</a>` : `<a class="chip" href="#alerts"><span class="dot"></span>No ferry alerts</a>`);
   if (sca.length) c.push(`<a class="chip warn" href="#marine">Small Craft Advisory</a>`);
   other.forEach((m) => c.push(`<a class="chip warn" href="#marine">${esc(m.event)}</a>`));
   if (state.marine && !marine.length) c.push(`<a class="chip" href="#marine"><span class="dot"></span>No marine advisories ${state.showingTomorrow ? "tomorrow" : "during sailings"}</a>`);
@@ -572,11 +571,31 @@ function renderChips() {
 
 // The alerts of the operator whose route is shown.
 const opAlerts = (route) => state.alerts.filter((a) => !a.operator || !route?.operator || a.operator === route.operator);
+// Of those, the ones for this route: it is named by the alert, or the alert names no route and its
+// text doesn't single out terminals this route never calls at ("LARKSPUR PARKING LIMITED").
+const terminalsOf = (r) => [...new Set(r.directions.flatMap((d) => [d.from, d.to]))];
+const termWords = (t) => [t, t.replace(/^Alameda (?=\S+ ?\S*$)/, "")].flatMap((w) => [w, w.replace(/\bSt$/, "Street")]).filter((w, i, all) => w.length > 3 && all.indexOf(w) === i);
+function routeAlerts(route) {
+  const list = opAlerts(route);
+  if (!route) return list;
+  const mine = terminalsOf(route);
+  // Longest names first, so "South San Francisco" isn't read as "San Francisco".
+  const names = (state.schedule?.routes || []).filter((r) => r.operator === route.operator).flatMap((r) => terminalsOf(r).flatMap((t) => termWords(t).map((w) => [w.toLowerCase(), t])))
+    .sort((a, b) => b[0].length - a[0].length);
+  return list.filter((a) => {
+    const routes = (a.informed || []).map((i) => i.route).filter(Boolean);
+    if (routes.length) return routes.includes(route.id);
+    let text = ` ${a.header || ""} ${a.description || ""} `.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+    const named = new Set();
+    for (const [w, t] of names) { const k = ` ${w.replace(/[^a-z0-9]+/g, " ")} `; if (text.includes(k)) { named.add(t); text = text.split(k).join(" | "); } }
+    return !named.size || mine.some((t) => named.has(t));
+  });
+}
 // NWS advisories for the waters the route crosses (north or south of the Bay Bridge).
 const routeAdvisories = (route) => (state.marine?.alerts || []).filter((a) => !a.zones?.length || !route?.marineZones?.length || a.zones.some((z) => route.marineZones.includes(z)));
 function renderAlerts() {
   const route = currentRoute();
-  const list = opAlerts(route);
+  const list = routeAlerts(route);
   $("aage").textContent = state.alertsAt ? `checked ${ago(state.alertsAt)}` : "";
   $("alist").innerHTML = list.length ? list.map((a) => {
     const hit = route && (a.informed || []).some((i) => i.route === route.id);
@@ -585,7 +604,7 @@ function renderAlerts() {
       ${until || a.source ? `<div class="meta">${[until ? `Until ${esc(clock(new Date(until * 1000).toISOString()))}` : "", a.source ? `From ${esc(a.source)}` : ""].filter(Boolean).join(" · ")}</div>` : ""}
       ${a.description && a.description !== a.header ? `<p>${esc(a.description)}</p>` : ""}
       ${a.url ? `<p><a href="${esc(a.url)}">More information</a></p>` : ""}</article>`;
-  }).join("") : `<div class="empty">No active ${esc(opName(route))} alerts.</div>`;
+  }).join("") : `<div class="empty">No active alerts for ${esc(route ? routeName(route) : opName(route))}.</div>`;
 }
 
 // ---------- marine advisories vs sailing hours ----------
