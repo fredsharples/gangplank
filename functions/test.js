@@ -670,6 +670,25 @@ assert.equal(typeof fn.api, "function");
   assert.deepEqual(carina.trip.stopEtas.map((e) => [e.name, e.passed, e.eta]), [["San Francisco", true, null], ["Alameda Main St", false, 563]]);
   assert.deepEqual([carina.next.tripId, carina.next.estDep], ["w2", 568], "then w2, after a 5 min turnaround");
   assert.deepEqual([pyxis.state, pyxis.trip, pyxis.next.tripId, pyxis.next.depDelay, pyxis.nearest.terminal], ["docked", null, "o1", 0, "San Francisco"]);
+
+  // AIS for SF Bay Ferry: the listener keeps fixes of its fleet, and a boat 511 has named takes a
+  // newer fix from nearby. 511 still decides the sailing.
+  const fs = { known: {}, fixes: {} };
+  const ais = (mmsi, name, lat, lon, time) => ({ MessageType: "PositionReport", MetaData: { MMSI: mmsi, ShipName: name, latitude: lat, longitude: lon, time_utc: time },
+    Message: { PositionReport: { Sog: 24.5, Cog: 100, TrueHeading: 98, Latitude: lat, Longitude: lon } } });
+  assert.equal(L.applyFleetAisMessage(fs, ais(900, "SONOMA", 37.85, -122.47, "2026-11-30 17:10:00 +0000 UTC")), false, "not its boat");
+  assert.equal(L.applyFleetAisMessage(fs, ais(901, "CARINA  ", 37.7925, -122.32, "2026-11-30 17:10:30 +0000 UTC")), true);
+  assert.equal(L.applyFleetAisMessage(fs, ais(901, "", 37.7925, -122.318, "2026-11-30 17:10:40 +0000 UTC")), true, "nameless fix of a known MMSI");
+  assert.equal(L.applyFleetAisMessage(fs, ais(902, "NEWBOAT", 37.8, -122.3, "2026-11-30 17:10:40 +0000 UTC"), ["NEWBOAT"]), true, "a name learned from 511");
+  // Another vessel called PYXIS, far from where 511 has it, and an older CARINA fix: both ignored.
+  const fixes = [...Object.values(fs.fixes), { name: "PYXIS", lat: 37.60, lon: -122.30, sog: 5, cog: 0, heading: null, time: "2026-11-30T17:10:30.000Z", source: "AISstream" }];
+  const [c2, p2] = L.siriVessels(preds, sb, gs, at, fixes);
+  assert.deepEqual([c2.source, c2.via, c2.lon, c2.sog, c2.heading, c2.time], ["AISstream", "511", -122.318, 24.5, 98, "2026-11-30T17:10:40.000Z"]);
+  assert.deepEqual([c2.trip.tripId, c2.trip.eta, c2.next.tripId], ["w1", 563, "w2"], "same sailing and estimate as without AIS");
+  assert.ok(c2.trip.remainingKm < carina.trip.remainingKm, "measured from the fresher position");
+  assert.deepEqual([p2.source, p2.lat, p2.sog], ["511", 37.7944, null]);
+  assert.equal(L.aisFixFor("Carina", 37.793, -122.33, "2026-11-30T17:11:00Z", fixes, at), null, "511's report is the newer one");
+  assert.ok(L.inBox(37.663, -122.377, L.AIS_BOX) && L.inBox(38.10, -122.263, L.AIS_BOX) && L.inBox(37.9447, -122.5084, L.AIS_BOX));
 }
 
 console.log("all tests passed");

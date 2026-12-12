@@ -567,6 +567,48 @@ function applyAisMessage(state, msg, extra = []) {
   return true;
 }
 
+// SF Bay Ferry's boats also broadcast AIS. 511 still says which boat is on which sailing; AIS only
+// gives a fresher position for a boat 511 has already named (see siriVessels). The listener learns
+// further names from 511's reports, so this list is just a start.
+const SB_FLEET = ["ARGO", "BAY BREEZE", "CARINA", "CETUS", "DELPHINUS", "DORADO", "GEMINI", "HYDRUS", "INTINTOLI", "KARL", "LYRA", "MARE ISLAND",
+  "PERALTA", "PISCES", "PYXIS", "SCORPIO", "TAURUS", "VELA", "WOODSTOCK", "ZALOPHUS"];
+// The whole Bay its routes cover: South San Francisco up to Vallejo. (Golden Gate's stay in BAY_BOX.)
+const AIS_BOX = [[37.60, -122.55], [38.15, -122.20]];
+// Folds one AISstream message into state = { known: {mmsi: name}, fixes: {mmsi: fix} } for boats
+// whose name is in `names` (normName'd). Returns true when a fix was recorded.
+function applyFleetAisMessage(state, msg, names = SB_FLEET) {
+  const meta = msg && msg.MetaData;
+  const stat = msg && msg.Message && msg.Message.ShipStaticData;
+  if (meta && stat) {
+    const name = normName(stat.Name || meta.ShipName);
+    if (names.includes(name)) state.known[String(meta.MMSI)] = name;
+    return false;
+  }
+  const v = parseAisMessage(msg);
+  if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) return false;
+  if (v.name && names.includes(v.name)) state.known[v.mmsi] = v.name;
+  if (!(v.mmsi in state.known)) return false;
+  v.name ||= state.known[v.mmsi];
+  state.fixes[v.mmsi] = v;
+  return true;
+}
+// The AIS fix to show for a boat 511 reported at (lat, lon) at `time`: same name, newer, still live,
+// and no farther from 511's position than the boat could have sailed since (another vessel can
+// share a name like LYRA). Null when 511's own position should stand.
+const AIS_SLACK_KM = 2, AIS_KM_PER_MIN = 1.3; // ~42 kn
+function aisFixFor(name, lat, lon, time, fixes, now = new Date()) {
+  const want = normName(name), t0 = Date.parse(time), at = toXY(lat, lon);
+  let best = null;
+  for (const f of fixes || []) {
+    const t = Date.parse(f.time);
+    if (normName(f.name) !== want || !(t > t0) || now - t > LIVE_MAX_AGE_MIN * 60000) continue;
+    const q = toXY(f.lat, f.lon);
+    if (Math.hypot(q[0] - at[0], q[1] - at[1]) > AIS_SLACK_KM + AIS_KM_PER_MIN * (t - t0) / 60000) continue;
+    if (!best || t > Date.parse(best.time)) best = f;
+  }
+  return best;
+}
+
 // ---------- Golden Gate rider alerts: ferry sailings replaced by buses ----------
 // 511 doesn't say which sailings become buses. Golden Gate's Service Alerts page
 // (goldengate.org/service-alerts/) links rider alerts it emails out through GovDelivery, and a
@@ -1113,7 +1155,8 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 // SF Bay Ferry's predictions name the boat on each sailing under way or boarding, with its position.
 // -> boats shaped like trackVessels', so the board shows both operators' the same way. No guessing:
 // the operator says which boat is on which sailing. schedule: that operator's buildSchedule; g: its feed.
-function siriVessels(predictions, schedule, g, now = new Date()) {
+// fixes: AIS fixes of its fleet; a newer one replaces the position 511 gave (and adds speed and course).
+function siriVessels(predictions, schedule, g, now = new Date(), fixes = []) {
   const { minutes } = pacificNow(now);
   const whole = new Map();
   for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
@@ -1142,12 +1185,14 @@ function siriVessels(predictions, schedule, g, now = new Date()) {
     const t = all.map((p) => whole.get(p.tripId)).sort((a, b) => a.dep - b.dep)[0]; // the sailing it is on (or boarding)
     const calls = all.filter((p) => p.tripId === t.tripId).map((p) => ({ ...p, k: t.stops.indexOf(terminalName(p.stopName)) })).filter((c) => c.k >= 0).sort((a, b) => a.k - b.k);
     if (!calls.length) continue;
-    const c0 = calls[0], time = c0.recordedAt && Number.isFinite(Date.parse(c0.recordedAt)) ? c0.recordedAt : now.toISOString();
-    const xy = toXY(c0.lat, c0.lon);
+    const c0 = calls[0], time511 = c0.recordedAt && Number.isFinite(Date.parse(c0.recordedAt)) ? c0.recordedAt : now.toISOString();
+    const fix = aisFixFor(name, c0.lat, c0.lon, time511, fixes, now);
+    const at = fix || { lat: c0.lat, lon: c0.lon, time: time511 }, time = at.time;
+    const xy = toXY(at.lat, at.lon);
     const [terminal, km] = terminals.map(([n, q]) => [n, Math.hypot(q[0] - xy[0], q[1] - xy[1])]).sort((a, b) => a[1] - b[1])[0] || [null, Infinity];
     const ageSec = Math.max(0, Math.round((now - Date.parse(time)) / 1000));
-    const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: "511",
-      lat: c0.lat, lon: c0.lon, sog: null, cog: null, heading: null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
+    const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: fix ? fix.source || "AIS" : "511", via: "511",
+      lat: at.lat, lon: at.lon, sog: fix?.sog ?? null, cog: fix?.cog ?? null, heading: fix?.heading ?? null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
       nearest: { terminal, km: Math.round(km * 100) / 100 }, state: c0.atStop ? "docked" : "underway", trip: null, next: null };
     const m = t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes;
     if (c0.k === 0) {
@@ -1165,7 +1210,7 @@ function siriVessels(predictions, schedule, g, now = new Date()) {
       const eta = stopEtas.at(-1).eta;
       const end = terminals.find(([n]) => n === t.to);
       const remainingKm = p && p.d < 1.5 ? Math.max(0, line.total - p.along) : end ? Math.hypot(end[1][0] - xy[0], end[1][1] - xy[1]) : 0;
-      if (p && p.d < 1.5 && !c0.atStop) v.cog = v.heading = Math.round(p.bearing);
+      if (!fix && p && p.d < 1.5 && !c0.atStop) v.cog = v.heading = Math.round(p.bearing);
       v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
       const n = t.block && byBlock[t.block].find((x) => x.dep > t.dep);
       if (n) { const estDep = Math.max(n.dep, eta + TURNAROUND_MIN); v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep }; }
@@ -1189,6 +1234,6 @@ function marineZonesFor(route, terminals = {}) {
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  combineSchedules, siriVessels, marineZonesFor,
+  combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
   GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
 };

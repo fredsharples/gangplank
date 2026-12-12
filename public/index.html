@@ -215,7 +215,7 @@ function holdVessels(v) {
   const fresh = v.vessels || [];
   const have = new Set(fresh.map((b) => b.mmsi));
   const runs = new Set(fresh.flatMap((b) => [b.trip?.tripId, b.next?.tripId]).filter(Boolean));
-  const held = prev.filter((b) => b.time && b.source !== "511" && !have.has(b.mmsi) && Date.now() - Date.parse(b.time) < HOLD_MIN * 60000
+  const held = prev.filter((b) => b.time && !b.via && b.source !== "511" && !have.has(b.mmsi) && Date.now() - Date.parse(b.time) < HOLD_MIN * 60000
     && !(b.trip && runs.has(b.trip.tripId)) && !(b.next && runs.has(b.next.tripId))).map((b) => ({ ...b, held: true }));
   const vessels = [...fresh, ...held];
   store.set("vessels", JSON.stringify(vessels));
@@ -728,7 +728,9 @@ function renderVessels() {
   const vd = state.vessels;
   const vs = routeBoats().sort((a, b) => isStale(a) - isStale(b) || (b.state === "underway") - (a.state === "underway") || (b.sog || 0) - (a.sog || 0)); // live boats first
   // Golden Gate's boats come from AIS; SF Bay Ferry reports its own through 511.
-  const prov = (vs.length ? vs.every((v) => v.source === "511") : vd?.also && opRank(currentRoute() || {}) > 0) ? "511" : vd?.provider;
+  // Some of those may show a fresher AIS position.
+  const prov = (vs.length ? vs.every((v) => v.source === "511") : vd?.also && opRank(currentRoute() || {}) > 0) ? "511"
+    : vs.some((v) => v.via === "511") ? `511 and ${vs.find((v) => v.via === "511" && v.source !== "511").source}` : vd?.provider;
   $("vprov").textContent = (prov ? `via ${prov}` : "") + (vd?.held ? ` · ${vd.held} from last known position` : "");
   $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? [vd.provider, vd.also].filter(Boolean).join(" and ") : "AIS";
   initMap();

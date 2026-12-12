@@ -246,7 +246,7 @@ const handlers = {
     const mt = keyOf(MARINETRAFFIC_KEY), ais = keyOf(AISSTREAM_KEY);
     // Raw fixes are cached (MarineTraffic bills per call; AIS fixes come from Firestore);
     // matching to trips runs on every request so estimates use the current minute.
-    const raw = await cached("vesselFixes", mt ? Number(VESSEL_TTL.value()) || 90 : 30, async () => {
+    const { sbFixes = [], ...raw } = await cached("vesselFixes", mt ? Number(VESSEL_TTL.value()) || 90 : 30, async () => {
       const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
       if (mt) return { provider: "MarineTraffic", vessels: await marineTraffic(mt, extra) };
       if (ais) return { provider: "AISstream", ...(await storedAisFixes()) };
@@ -276,8 +276,10 @@ const handlers = {
     if (withSb && parts?.sb) {
       try {
         const live = await handlers.live();
-        vessels.push(...L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g));
+        const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes);
+        vessels.push(...boats);
         also = "511";
+        await learnSbFleet(boats.map((v) => v.name)).catch((err) => console.error("vessels: fleet names", err));
       } catch (err) { console.error("vessels: 511 boats", err); }
     }
     return { ...raw, ...(also ? { also } : {}), vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN, ...(degraded ? { degraded } : {}) };
@@ -363,11 +365,25 @@ async function storedAisFixes() {
   const d = snap.exists ? snap.data() : {};
   const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
   const vessels = Object.values(d.fixes || {}).filter((v) => Date.parse(v.time) >= cutoff);
-  return { vessels, listenerUpdatedAt: d.updatedAt || null };
+  return { vessels, sbFixes: Object.values(d.sbFixes || {}), listenerUpdatedAt: d.updatedAt || null };
+}
+
+// Boat names SF Bay Ferry has reported through 511, so the AIS listener knows which vessels are its.
+const sbFleetDoc = () => getFirestore().doc("live/sbFleet");
+let sbFleetSeen = null;
+async function sbFleetNames() {
+  if (!sbFleetSeen) { const snap = await sbFleetDoc().get(); sbFleetSeen = new Set([...L.SB_FLEET, ...((snap.exists && snap.data().names) || [])]); }
+  return sbFleetSeen;
+}
+async function learnSbFleet(names) {
+  const seen = await sbFleetNames(), fresh = [...new Set(names.map(L.normName))].filter((n) => n && !seen.has(n));
+  if (!fresh.length) return;
+  fresh.forEach((n) => seen.add(n));
+  await sbFleetDoc().set({ names: [...seen].filter((n) => !L.SB_FLEET.includes(n)) }, { merge: true });
 }
 
 const LISTEN_SECONDS = 280; // of each 5-minute slot; the function times out at 300
-function listenAis(key, state, extra, until) {
+function listenAis(key, state, extra, until, sbNames) {
   return new Promise((resolve) => {
     const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
     let finished = false, timer;
@@ -382,7 +398,7 @@ function listenAis(key, state, extra, until) {
     timer = setTimeout(() => done("timeout"), Math.max(0, until - Date.now())); // includes the (sometimes 30 s+) handshake
     ws.onopen = () => ws.send(JSON.stringify({
       APIKey: key,
-      BoundingBoxes: [L.BAY_BOX],
+      BoundingBoxes: [sbNames ? L.AIS_BOX : L.BAY_BOX],
       FilterMessageTypes: ["PositionReport", "StandardClassBPositionReport", "ShipStaticData"],
     }));
     ws.onmessage = async (ev) => {
@@ -391,7 +407,10 @@ function listenAis(key, state, extra, until) {
         const msg = JSON.parse(text);
         if (msg.error) { console.error("aisstream", msg.error); return done("error"); }
         state.heard++;
-        if (L.applyAisMessage(state, msg, extra)) state.dirty = true;
+        // Golden Gate's boats as before: only inside the central Bay box.
+        const { latitude: lat, longitude: lon } = msg.MetaData || {};
+        if ((!sbNames || lat == null || L.inBox(lat, lon)) && L.applyAisMessage(state, msg, extra)) state.dirty = true;
+        if (sbNames && L.applyFleetAisMessage(state.sb, msg, sbNames)) state.dirty = true;
       } catch (err) { console.error("aisstream message", err); }
     };
     ws.onerror = (e) => { console.error("aisstream", e && e.message); done("error"); };
@@ -417,11 +436,14 @@ exports.aisListener = onSchedule(
     const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
     const snap = await vesselDoc().get();
     const prev = snap.exists ? snap.data() : {};
-    const state = { known: prev.known || {}, fixes: prev.fixes || {}, heard: 0, dirty: false };
+    const state = { known: prev.known || {}, fixes: prev.fixes || {}, sb: { known: prev.sbKnown || {}, fixes: prev.sbFixes || {} }, heard: 0, dirty: false };
+    sbFleetSeen = null; // re-read each run: /api/vessels adds the names 511 reports
+    const sbNames = OPERATOR2.value() ? [...(await sbFleetNames().catch(() => new Set(L.SB_FLEET)))] : null;
     const save = async () => {
       const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
       for (const [m, v] of Object.entries(state.fixes)) if (Date.parse(v.time) < cutoff) delete state.fixes[m];
-      await vesselDoc().set({ known: state.known, fixes: state.fixes, updatedAt: new Date().toISOString() });
+      for (const [m, v] of Object.entries(state.sb.fixes)) if (Date.parse(v.time) < cutoff) delete state.sb.fixes[m];
+      await vesselDoc().set({ known: state.known, fixes: state.fixes, sbKnown: state.sb.known, sbFixes: state.sb.fixes, updatedAt: new Date().toISOString() });
       state.dirty = false;
     };
     // Save every 20 s so the board sees fixes while we're still listening.
@@ -430,7 +452,7 @@ exports.aisListener = onSchedule(
     let why;
     try {
       while (Date.now() < until - 20000) {
-        why = await listenAis(key, state, extra, until);
+        why = await listenAis(key, state, extra, until, sbNames);
         if (why === "timeout" || why === "error") break;
         await new Promise((r) => setTimeout(r, 2000)); // server closed: reconnect
       }
@@ -438,7 +460,7 @@ exports.aisListener = onSchedule(
       clearInterval(flusher);
       await save();
     }
-    console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries`);
+    console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries and ${Object.keys(state.sb.fixes).length} SF Bay Ferry boats`);
   }
 );
 
