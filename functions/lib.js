@@ -122,6 +122,22 @@ function activeServices(g, ymd, weekday) {
   return on;
 }
 
+// An operator's feed can lapse: its calendars end before it publishes the next one, and then no day
+// has service. Until the new feed arrives the board carries the last published week forward (the
+// same weekday's regular pattern, without that week's holiday exceptions) and says so.
+// -> { services, carried: the feed's last day } or null. Not on Christmas or New Year's Day, when
+// neither operator sails, and not for longer than CARRY_MAX_DAYS.
+const CARRY_MAX_DAYS = 28;
+const ymdAdd = (ymd, n) => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8) + n)).toISOString().slice(0, 10).replace(/-/g, "");
+function carriedServices(g, ymd, weekday) {
+  const last = g.calendar.map((c) => c.end_date).sort().at(-1);
+  if (!last || ymd <= last || ymd > ymdAdd(last, CARRY_MAX_DAYS) || /(1225|0101)$/.test(ymd)) return null;
+  let d = ymd;
+  while (d > last) d = ymdAdd(d, -7);
+  const services = new Set(g.calendar.filter((c) => c[weekday] === "1" && c.start_date <= d && d <= c.end_date).map((c) => c.service_id));
+  return services.size ? { services, carried: last } : null;
+}
+
 // Each GTFS shape as a light [lat, lon] path for the page's map: points at least ~150 m apart.
 const pathCache = new WeakMap();
 function shapePaths(g) {
@@ -177,7 +193,9 @@ function buildSchedule(g, now = new Date(), opts = {}) {
   const emptyHops = opts.emptyHops || [];
   const emptyHop = (a, b) => emptyHops.some(([x, y]) => x === a && y === b);
   const { ymd, weekday } = pacificNow(now);
-  const services = activeServices(g, ymd, weekday);
+  let services = activeServices(g, ymd, weekday);
+  const carry = services.size ? null : carriedServices(g, ymd, weekday);
+  if (carry) services = carry.services;
   const stopName = Object.fromEntries(g.stops.map((s) => [s.stop_id, s.stop_name]));
   const byTrip = new Map();
   for (const st of g.stopTimes) {
@@ -340,7 +358,7 @@ function buildSchedule(g, now = new Date(), opts = {}) {
     gates: gateStops(g),
     routes: routes
       .filter((r) => Object.keys(r.directions).length)
-      .map((r) => ({ ...r, directions: Object.values(r.directions) })),
+      .map((r) => ({ ...r, ...(carry ? { carried: carry.carried } : {}), directions: Object.values(r.directions) })),
   };
 }
 
@@ -1237,7 +1255,7 @@ function marineZonesFor(route, terminals = {}) {
 
 module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
-  terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
+  terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
   GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
 };

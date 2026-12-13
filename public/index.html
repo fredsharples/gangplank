@@ -430,7 +430,7 @@ function renderBoard() {
   const route = currentRoute();
   const dir = route?.directions.find((d) => dirKey(d) === state.dir);
   state.nextBoat = null; // the next boat's departure, for the gate label on the map
-  $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips` : "";
+  $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips${route.carried ? ` · timetable published to ${carriedDay(route)}` : ""}` : "";
   if (!dir) { $("board").innerHTML = `<li class="empty">${state.schedule ? "No sailings scheduled today on this route." : "Loading the schedule…"}</li>`; $("earlier").innerHTML = ""; return; }
   const n = nowMin();
   const alertForRoute = routeAlerts(route).some((a) => (a.informed || []).some((i) => i.route === route.id));
@@ -559,6 +559,8 @@ function renderChips() {
   const sca = marine.filter((m) => m.smallCraft);
   const other = marine.filter((m) => !m.smallCraft);
   const c = [];
+  // The operator's published timetable has run out; the server carries its last week forward.
+  if (route?.carried) c.push(`<a class="chip warn" href="#departures" title="${esc(opName(route))} has not published a timetable past ${esc(carriedDay(route))}. These are the sailings of its last published week; check with the operator.">Timetable ended ${esc(carriedDay(route))} · showing its last week</a>`);
   c.push(mine.length ? `<a class="chip warn" href="#alerts">${mine.length} ferry alert${mine.length > 1 ? "s" : ""}</a>` : `<a class="chip" href="#alerts"><span class="dot"></span>No ferry alerts</a>`);
   if (sca.length) c.push(`<a class="chip warn" href="#marine">Small Craft Advisory</a>`);
   other.forEach((m) => c.push(`<a class="chip warn" href="#marine">${esc(m.event)}</a>`));
@@ -569,6 +571,7 @@ function renderChips() {
   $("chips").innerHTML = c.join("");
 }
 
+const carriedDay = (r) => new Date(Date.UTC(+r.carried.slice(0, 4), +r.carried.slice(4, 6) - 1, +r.carried.slice(6, 8), 12)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 // The alerts of the operator whose route is shown.
 const opAlerts = (route) => state.alerts.filter((a) => !a.operator || !route?.operator || a.operator === route.operator);
 // Of those, the ones for this route: it is named by the alert, or the alert names no route and its

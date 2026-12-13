@@ -694,4 +694,19 @@ assert.equal(typeof fn.api, "function");
   assert.ok(L.inBox(37.663, -122.377, L.AIS_BOX) && L.inBox(38.10, -122.263, L.AIS_BOX) && L.inBox(37.9447, -122.5084, L.AIS_BOX));
 }
 
+// A lapsed feed: the last published week is carried forward and flagged, except on Dec 25 / Jan 1.
+{
+  const cal = [{ service_id: "wk", monday: "1", tuesday: "1", wednesday: "1", thursday: "1", friday: "1", saturday: "0", sunday: "0", start_date: "20260914", end_date: "20261211" },
+    { service_id: "we", monday: "0", tuesday: "0", wednesday: "0", thursday: "0", friday: "0", saturday: "1", sunday: "1", start_date: "20260913", end_date: "20261212" },
+    { service_id: "old", monday: "0", tuesday: "0", wednesday: "0", thursday: "0", friday: "0", saturday: "1", sunday: "1", start_date: "20260614", end_date: "20260912" }];
+  const gg = { calendar: cal, calendarDates: [{ service_id: "we", date: "20261127", exception_type: "1" }, { service_id: "wk", date: "20261127", exception_type: "2" }] };
+  assert.equal(L.carriedServices(gg, "20261212", "saturday"), null, "still inside the feed");
+  assert.deepEqual([[...L.carriedServices(gg, "20261213", "sunday").services], L.carriedServices(gg, "20261213", "sunday").carried], [["we"], "20261212"]);
+  assert.deepEqual([...L.carriedServices(gg, "20261218", "friday").services], ["wk"]);
+  assert.equal(L.carriedServices(gg, "20261225", "friday"), null, "Christmas Day");
+  assert.equal(L.carriedServices(gg, "20270101", "friday"), null, "New Year's Day");
+  assert.deepEqual([...L.carriedServices(gg, "20261224", "thursday").services], ["wk"]);
+  assert.equal(L.carriedServices(gg, "20270112", "tuesday"), null, "not for longer than four weeks");
+}
+
 console.log("all tests passed");
