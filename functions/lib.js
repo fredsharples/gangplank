@@ -701,8 +701,17 @@ function parseBusBulletin(html, terminals = []) {
   for (const l of lines) {
     const head = l.match(/^([A-Za-z][A-Za-z .']*?)\s+[-\u2013\u2014]\s+([A-Za-z][A-Za-z .']*?)$/);
     if (head) { route = { from: head[1].trim(), to: head[2].trim() }; continue; }
-    const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(?:via|by)\s+(bus|ferry)\b/i);
-    if (t && route) sailings.push({ ...route, dep: (+t[1] % 12 + (t[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +t[2], mode: t[4].toLowerCase() });
+    // "5:45 AM via bus", "6:30 AM ferry", "5:15 PM CANCELLED", "12:10 PM added ferry service",
+    // "8:00 AM ferry, departing 8:15, arriving at 9:10 AM".
+    const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(.+)$/i);
+    if (!t || !route) continue;
+    const dep = (+t[1] % 12 + (t[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +t[2], rest = t[4];
+    const mode = /cancel/i.test(rest) ? "cancelled" : /^added\b/i.test(rest) ? "added" : (rest.match(/^(?:(?:via|by)\s+)?(bus|ferry)\b/i) || [])[1]?.toLowerCase();
+    if (!mode) continue;
+    // A stated time after the listed one, within 12 hours of it ("departing 8:15" has no AM/PM).
+    const later = (re) => { const m = rest.match(re); if (!m) return null; const x = (+m[1] % 12) * 60 + +m[2]; return [x, x + 720].find((v) => v >= dep) ?? null; };
+    const leaves = later(/depart(?:ing|s)?\s+(?:at\s+)?(\d{1,2}):(\d{2})/i), arr = later(/arriv(?:ing|es)?\s+(?:in\s+[A-Za-z .]+?\s+)?(?:at\s+)?(\d{1,2}):(\d{2})/i);
+    sailings.push({ ...route, dep, mode, ...(leaves != null ? { leaves } : {}), ...(arr != null ? { arr } : {}) });
   }
   const pickups = [];
   for (const l of lines) {
@@ -714,25 +723,55 @@ function parseBusBulletin(html, terminals = []) {
   const mm = lines.join(" ").match(/up to (\d+) minutes/i);
   return { month: +dm[1], day: +dm[2], sailings, pickups, maxMin: mm ? +mm[1] : null };
 }
-// Bus sailings for one built schedule: tripId -> { from, to, dep, pickup, maxMin, url }.
-function busReplacements(schedule, bulletins) {
-  const out = {};
-  if (!schedule) return out;
+// What the bulletins for a built schedule's day say about its sailings.
+// -> { buses: key -> { from, to, dep, sched, pickup, maxMin, url }, changes: key -> { mode, ... } }
+// key: sailingRowKey, one row of the board (a loop trip is several rows with one trip id).
+// buses: sailings run by bus; dep is when the bus leaves (a bus can leave later than the ferry it
+// replaces), sched the ferry's time. changes: "cancelled" sailings, and "ferry" sailings the bulletin
+// gives another time for ({ dep, arr } as stated). A listed time that is in the timetable is that
+// sailing; one that isn't goes with the nearest sailing the bulletin leaves unlisted, in the same
+// direction, within BULLETIN_SHIFT_MIN. "Added" service has no sailing to go with and is left out.
+const BULLETIN_SHIFT_MIN = 25;
+const sailingRowKey = (t) => `${t.tripId}|${t.dep}|${t.stops.at(-1)}`;
+function bulletinChanges(schedule, bulletins) {
+  const buses = {}, changes = {};
+  if (!schedule) return { buses, changes };
   const month = +schedule.serviceDate.slice(4, 6), day = +schedule.serviceDate.slice(6, 8);
   const norm = (n) => terminalName(n).toLowerCase();
   for (const b of bulletins) {
     if (b.month !== month || b.day !== day) continue;
-    for (const s of b.sailings) {
-      if (s.mode !== "bus") continue;
-      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
-        if (t.dep !== s.dep || norm(d.from) !== norm(s.from) || norm(t.stops.at(-1)) !== norm(s.to)) continue;
-        const pickup = b.pickups.find((p) => p.terminal && norm(p.terminal) === norm(d.from));
-        out[t.tripId] = { from: d.from, to: t.stops.at(-1), dep: t.dep, pickup: pickup ? pickup.at : null, maxMin: b.maxMin, url: b.url || null };
+    const dirs = new Map();
+    for (const s of b.sailings) { const k = `${norm(s.from)}|${norm(s.to)}`; if (!dirs.has(k)) dirs.set(k, []); dirs.get(k).push(s); }
+    for (const [k, listed] of dirs) {
+      const trips = [];
+      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) if (`${norm(d.from)}|${norm(t.stops.at(-1))}` === k) trips.push({ t, from: d.from });
+      const pairs = [], free = new Set(trips);
+      const rest = listed.filter((s) => {
+        if (s.mode === "added") return false;
+        const hit = [...free].find((x) => x.t.dep === s.dep);
+        if (hit) { free.delete(hit); pairs.push([s, hit]); }
+        return !hit;
+      });
+      for (const s of rest) {
+        const near = [...free].map((x) => [Math.abs(x.t.dep - s.dep), x]).filter(([gap]) => gap <= BULLETIN_SHIFT_MIN).sort((a, b) => a[0] - b[0])[0];
+        if (near) { free.delete(near[1]); pairs.push([s, near[1]]); }
+      }
+      for (const [s, { t, from }] of pairs) {
+        const base = { from, to: t.stops.at(-1), sched: t.dep, url: b.url || null };
+        if (s.mode === "bus") {
+          const pickup = b.pickups.find((p) => p.terminal && norm(p.terminal) === norm(from));
+          buses[sailingRowKey(t)] = { ...base, dep: s.leaves ?? s.dep, pickup: pickup ? pickup.at : null, maxMin: b.maxMin };
+        } else if (s.mode === "cancelled") changes[sailingRowKey(t)] = { ...base, mode: "cancelled", dep: t.dep };
+        else if (s.mode === "ferry") {
+          const dep = s.leaves ?? s.dep, arr = s.arr ?? null;
+          if (dep !== t.dep || (arr != null && arr !== t.arr)) changes[sailingRowKey(t)] = { ...base, mode: "ferry", dep, arr };
+        }
       }
     }
   }
-  return out;
+  return { buses, changes };
 }
+const busReplacements = (schedule, bulletins) => bulletinChanges(schedule, bulletins).buses;
 
 // ---------- live vessels against the schedule ----------
 // Matches each live boat to the trip it is running (by its position on the trip's GTFS shape and
@@ -1257,5 +1296,5 @@ module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
 };

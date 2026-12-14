@@ -599,9 +599,24 @@ assert.equal(typeof fn.api, "function");
     { from: "Larkspur", trips: [trip("a", 345, "San Francisco"), trip("b", 390, "San Francisco")] },
     { from: "San Francisco", trips: [trip("c", 390, "Larkspur"), trip("d", 435, "Larkspur")] }] }] });
   const r = L.busReplacements(sched("20261204"), [{ ...b, url: "u" }]);
-  assert.deepEqual(Object.keys(r).sort(), ["a", "c"]);
-  assert.equal(r.c.pickup, "Embarcadero & Washington");
-  assert.equal(r.a.pickup, null);
+  assert.deepEqual(Object.keys(r).sort(), ["a|345|San Francisco", "c|390|Larkspur"]);
+  assert.equal(r["c|390|Larkspur"].pickup, "Embarcadero & Washington");
+  assert.equal(r["a|345|San Francisco"].pickup, null);
+  // A bulletin that is the day's whole timetable: buses at their own times, cancellations, retimed ferries.
+  const full = L.parseBusBulletin(`<p>Rider Alert, Monday, 12/14, some trips by bus. Bus trips can take up to 55 minutes.</p>
+    <p>San Francisco - Larkspur<br>6:45 AM via bus<br>7:15 AM ferry<br>8:00 AM ferry, departing 8:15, arriving at 9:10 AM<br>11:50 AM ferry, 55-minute crossing, arriving at 12:45 PM<br>5:35 PM CANCELLED<br>6:00 PM via bus</p>
+    <p>SAN FRANCISCO - TIBURON<br>12:10 PM added ferry service<br>5:35 PM via bus</p>`, ["San Francisco"]);
+  assert.deepEqual(full.sailings.map((x) => [x.dep, x.mode, x.leaves ?? null, x.arr ?? null]),
+    [[405, "bus", null, null], [435, "ferry", null, null], [480, "ferry", 495, 550], [710, "ferry", null, 765], [1055, "cancelled", null, null], [1080, "bus", null, null], [730, "added", null, null], [1055, "bus", null, null]]);
+  const t2 = (tripId, dep, arr, ...stops) => ({ tripId, dep, arr, stops });
+  const day = { serviceDate: "20261214", routes: [{ directions: [{ from: "San Francisco", trips: [t2("p", 390, 420, "San Francisco", "Larkspur"), t2("q", 435, 465, "San Francisco", "Larkspur"),
+    t2("r", 480, 510, "San Francisco", "Larkspur"), t2("s", 710, 740, "San Francisco", "Larkspur"), t2("loop", 1055, 1110, "San Francisco", "Tiburon", "Larkspur"), t2("u", 1080, 1110, "San Francisco", "Larkspur")] },
+  { from: "San Francisco", trips: [t2("loop", 1055, 1080, "San Francisco", "Tiburon"), t2("v", 745, 775, "San Francisco", "Tiburon")] }] }] };
+  const ch = L.bulletinChanges(day, [{ ...full, url: "u" }]);
+  assert.deepEqual(Object.entries(ch.buses).map(([k, x]) => [k, x.dep, x.sched]).sort(),
+    [["loop|1055|Tiburon", 1055, 1055], ["p|390|Larkspur", 405, 390], ["u|1080|Larkspur", 1080, 1080]], "the 6:45 bus replaces the 6:30 ferry; the added 12:10 isn't the 12:25");
+  assert.deepEqual(Object.entries(ch.changes).map(([k, x]) => [k, x.mode, x.dep, x.arr ?? null]).sort(),
+    [["loop|1055|Larkspur", "cancelled", 1055, null], ["r|480|Larkspur", "ferry", 495, 550], ["s|710|Larkspur", "ferry", 710, 765]], "the 7:15 is unchanged and not listed");
   assert.deepEqual(L.busReplacements(sched("20261205"), [b]), {}, "other days untouched");
 }
 

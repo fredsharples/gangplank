@@ -228,7 +228,7 @@ const handlers = {
       gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routeTerminals(gf.sched)).map((a) => ({ ...a, operator: OPERATOR.value() }));
     } catch (err) { console.error("alerts: goldengate.org", err); }
     const alerts = L.mergeAlerts(r.alerts, gg);
-    return { ...r, alerts: [...alerts, ...(r2?.alerts || [])], gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings() };
+    return { ...r, alerts: [...alerts, ...(r2?.alerts || [])], gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings(), changes: sailingChanges };
   },
 
   async marine() {
@@ -261,7 +261,7 @@ const handlers = {
       try { await openSailingLog(sched.serviceDate); logOpen = true; } catch (err) { console.error("vessels: sailing log", err); }
     }
     const vessels = sched && g
-      ? L.trackVessels(g, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set(Object.keys((await busSailings())[sched.serviceDate] || {})),
+      ? L.trackVessels(g, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set([...Object.keys((await busSailings())[sched.serviceDate] || {}).map((k) => k.split("|")[0]), ...cancelledToday(sched.serviceDate)]),
         logOpen ? sailingLog.usual : new Map())
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
     if (logOpen) await saveSailingLog().catch((err) => console.error("vessels: save sailing log", err));
@@ -314,6 +314,9 @@ function ggAlertsPage() {
     }
   });
 }
+// Cancelled and retimed sailings from the same bulletins, by service day (set by busSailings).
+let sailingChanges = {};
+const cancelledToday = (ymd) => Object.entries(sailingChanges[ymd] || {}).filter(([, c]) => c.mode === "cancelled").map(([k]) => k.split("|")[0]);
 async function busSailings() {
   try {
     const sched = (await schedules()).gf.sched;
@@ -326,12 +329,14 @@ async function busSailings() {
       for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
         try {
           const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);
-          if (b && b.sailings.some((s) => s.mode === "bus")) out.push({ ...b, url });
+          if (b && b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null)) out.push({ ...b, url });
         } catch (err) { console.error("bulletin", url, err); }
       }
       return { bulletins: out };
     });
-    return Object.fromEntries([sched, sched.tomorrow].map((s) => [s.serviceDate, L.busReplacements(s, bulletins)]));
+    const days = [sched, sched.tomorrow].map((s) => [s.serviceDate, L.bulletinChanges(s, bulletins)]);
+    sailingChanges = Object.fromEntries(days.map(([ymd, c]) => [ymd, c.changes]));
+    return Object.fromEntries(days.map(([ymd, c]) => [ymd, c.buses]));
   } catch (err) {
     console.error("busSailings", err);
     return {};
