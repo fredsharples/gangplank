@@ -724,4 +724,16 @@ assert.equal(typeof fn.api, "function");
   assert.equal(L.carriedServices(gg, "20270112", "tuesday"), null, "not for longer than four weeks");
 }
 
+// Alert text: entities (even double-encoded or unknown ones) never reach the board.
+{
+  assert.equal(L.tidyText("SF-SAUS 10:15 AM is delayed SAUS&ndash;SF 10:55 AM"), "SF-SAUS 10:15 AM is delayed SAUS-SF 10:55 AM");
+  assert.equal(L.tidyText("SAUS&amp;ndash;SF &amp;amp; back&nbsp;again&#8203;"), "SAUS-SF & back again");
+  assert.equal(L.tidyText("Larkspur \u2013 San Francisco"), "Larkspur \u2013 San Francisco", "a spaced dash is left alone");
+  assert.equal(L.tidyText("Gate&bogus;C it&rsquo;s &#x2019;ok\ufffd"), "Gate C it\u2019s \u2019ok");
+  const html = `Ferry Alerts By Route<div class="service-name">Sausalito Ferry</div><a name="548"></a>
+    <div class="alert-item"><p><b>12/14 GGFERRY DELAYS</b></p><p>SF-SAUS 10:15 AM is delayed SAUS&ndash;SF 10:55 AM is delayed</p></div>`;
+  const [al] = L.parseGgFerryAlerts(html, [{ id: "SSSF", terminals: ["Sausalito", "San Francisco"] }]);
+  assert.equal(al.description, "SF-SAUS 10:15 AM is delayed SAUS-SF 10:55 AM is delayed");
+}
+
 console.log("all tests passed");

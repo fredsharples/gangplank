@@ -426,8 +426,8 @@ function parseServiceAlerts(json, now = Date.now()) {
       }));
       return {
         id: String(pick(e, "Id") || ""),
-        header: translated(pick(a, "HeaderText")).trim(),
-        description: translated(pick(a, "DescriptionText")).trim(),
+        header: tidyText(translated(pick(a, "HeaderText"))),
+        description: tidyText(translated(pick(a, "DescriptionText"))),
         url: translated(pick(a, "Url")).trim() || null,
         effect: pick(a, "Effect") || null,
         periods, informed,
@@ -633,13 +633,38 @@ function aisFixFor(name, lat, lon, time, fixes, now = new Date()) {
 // (goldengate.org/service-alerts/) links rider alerts it emails out through GovDelivery, and a
 // bus-replacement one lists every sailing as "5:45 AM via bus" or "6:30 AM via ferry" under route
 // headings like "Larkspur - San Francisco". We only act on sailings a bulletin names as a bus.
-const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const ENTITIES = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ensp: " ", emsp: " ", thinsp: " ",
+  ndash: "\u2013", mdash: "\u2014", minus: "-", hyphen: "-", lsquo: "\u2018", rsquo: "\u2019", sbquo: ",",
+  ldquo: "\u201c", rdquo: "\u201d", hellip: "...", bull: "\u2022", middot: "\u00b7", rarr: "\u2192", larr: "\u2190",
+  deg: "\u00b0", frac12: "\u00bd", frac14: "\u00bc", frac34: "\u00be", times: "x", copy: "(c)", reg: "", trade: "",
+  shy: "", zwnj: "", zwj: "", lrm: "", rlm: "",
+};
+// HTML entities -> characters. Twice, since some text arrives double-encoded ("&amp;ndash;"). An
+// entity we don't know is dropped rather than shown as "&thing;".
+function decodeEntities(str) {
+  const once = (x) => x.replace(/&(#x?[0-9a-f]+|[a-z][a-z0-9]*);/gi, (m, e) => {
+    if (e[0] !== "#") return ENTITIES[e] ?? ENTITIES[e.toLowerCase()] ?? " ";
+    const n = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1);
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : " ";
+  });
+  return once(once(String(str ?? "")));
+}
+// Alert text as the board shows it: entities decoded, invisible and broken characters removed, and
+// a dash jammed between two words ("SAUS\u2013SF") written as the plain hyphen used elsewhere ("SF-SAUS").
+function tidyText(str) {
+  return decodeEntities(str)
+    .replace(/[\u00ad\u200b-\u200f\u2028\u2029\u2060\ufeff\ufffd]/g, "")
+    .replace(/\u00a0/g, " ")
+    .replace(/(?<=[A-Za-z0-9])[\u2010-\u2015\u2212](?=[A-Za-z0-9])/g, "-")
+    .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+}
 function htmlLines(html) {
   return String(html || "")
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d|td|span|strong|b|a)>/gi, "\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITIES[e.toLowerCase()] ?? m)
+    .split("\n").map(decodeEntities).join("\n")
     .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 // Ferry alerts on goldengate.org's Service Alerts page, under "Ferry Alerts By Route": a section per
@@ -668,8 +693,8 @@ function parseGgFerryAlerts(html, routes = []) {
       const header = bold ? text(bold[1]) : paras[0] || "";
       // "MORE INFO HERE >" is just the link, which the board shows as "More information".
       const description = paras.filter((p) => p !== header).join("\n").replace(/\s*(MORE INFO\s*)?HERE\s*>\s*$/i, "").replace(/^MORE INFO$/i, "").trim();
-      const href = (body.match(/href="([^"]+)"/) || [])[1] || null;
-      const a = byId.get(id) || { id: `gg-${id}`, header, description, url: href, effect: null, periods: [], informed: null, source: "goldengate.org" };
+      const href = decodeEntities((body.match(/href="([^"]+)"/) || [])[1] || "") || null;
+      const a = byId.get(id) || { id: `gg-${id}`, header: tidyText(header), description: tidyText(description), url: href, effect: null, periods: [], informed: null, source: "goldengate.org" };
       // General = every route (no informed entities); otherwise the routes of every section it's in.
       a.informed = general || a.informed?.length === 0 ? [] : [...(a.informed || []), ...ids.map((route) => ({ agency: null, route, stop: null }))];
       byId.set(id, a);
@@ -1292,7 +1317,7 @@ function marineZonesFor(route, terminals = {}) {
   return lats.length && lats.every((lat) => lat < BRIDGE_LAT) ? ["PZZ531"] : ["PZZ530"];
 }
 
-module.exports = {
+module.exports = { decodeEntities, tidyText,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
