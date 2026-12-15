@@ -90,6 +90,8 @@ async function openSailingLog(date) {
   sailingLog.pending ||= (async () => {
     const [today, ...past] = await getFirestore().getAll(...[date, ...L.sameKindDates(date, USUAL_DAYS)].map(logDoc));
     const d = today.exists ? today.data() : {};
+    // A new service day: boats don't keep yesterday's blocks (they're reassigned overnight).
+    if (sailingLog.date) blockMemory.clear();
     sailingLog.runs = d.runs || {};
     sailingLog.saved = JSON.stringify({ runs: sailingLog.runs, blocks: d.blocks || {} });
     for (const [id, r] of Object.entries(sailingLog.runs)) {

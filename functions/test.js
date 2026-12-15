@@ -164,6 +164,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(out[0].next.tripId, "t2");
   assert.equal(out[0].next.depDelay, 0);
   assert.equal(memory.get("1"), undefined, "a docked boat's guessed sailing doesn't become its remembered block");
+  // A boat seen sailing a block takes it from any boat remembered on it (yesterday's, say).
+  const mem2 = new Map([["2", "B"], ["3", "other"]]);
+  L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0 }), fix({ mmsi: "2", name: "SONOMA", lat: 37.9001, sog: 0 })], at, mem2);
+  assert.deepEqual([...mem2], [["3", "other"], ["1", "B"]]);
   // Still tied up 3 min after departure time -> departing late.
   const later = new Date("2026-11-30T16:43:00Z");
   assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.9001, sog: 0, time: later.toISOString() })], later)[0].next.depDelay, 4);

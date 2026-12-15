@@ -1140,7 +1140,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const estDep = Math.max(n.dep, eta + TURNAROUND_MIN);
       v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
     }
-    if (t.block) memory.set(v.mmsi, t.block);
+    if (t.block) {
+      // Seen sailing this block: no other boat is still "the boat for it" (one remembered on it
+      // from an earlier run, or from yesterday, would otherwise claim its later sailings from the
+      // dock and leave the sailings it's really for without a boat).
+      for (const [mmsi, b] of memory) if (b === t.block && mmsi !== v.mmsi) memory.delete(mmsi);
+      memory.set(v.mmsi, t.block);
+    }
   }
 
   // 2. Docked boats -> their next departure from this terminal (same block if we know it). So are
