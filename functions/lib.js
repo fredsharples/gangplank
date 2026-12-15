@@ -1170,7 +1170,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     // Larkspur), unless it's the block we've seen it on.
     const fit = options.filter((t) => fitsRoute(v.name, t));
     const soon = fit.filter((t) => t.dep >= nowFor(t) - 5);
-    const n = options.find((t) => known && t.block === known) || soon.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi) || soon[0] || fit[0];
+    // Not, if it can be helped, a sailing on a block another boat has been seen working today:
+    // that boat is coming back for it. (GOLDEN GATE, tied up at Larkspur at 6:10 and usually on the
+    // 7:15, isn't for the 7:15 on the day MENDOCINO is out on that block; it's for the 6:30.)
+    const others = (t) => !!t.block && [...memory].some(([mmsi, b]) => b === t.block && mmsi !== v.mmsi);
+    const free = soon.filter((t) => !others(t));
+    const usually = (list) => list.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi);
+    const n = options.find((t) => known && t.block === known) || usually(free) || free[0] || usually(soon) || soon[0] || fit[0];
     if (!n) continue;
     taken.add(n.tripId);
     const m = nowFor(n);

@@ -442,6 +442,9 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const usual = new Map([["San Francisco>Tiburon@1055", { 4: 5 }]]);
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3,
     new Map(), new Map(), new Set(), usual)[0].next?.tripId, "tb535", "the sailing it usually runs");
+  // ... but not when another boat has been seen working that block today: it's coming back for it.
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at3), [{ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at3.toISOString() }], at3,
+    new Map([["9", "B2"]]), new Map(), new Set(), usual)[0].next?.tripId, "lk525", "the block's own boat has its usual sailing");
   // GOLDEN GATE last heard tied up at SF at 5:22, silent since: assumed to have left on the 5:25.
   const gg = { mmsi: "3", name: "GOLDEN GATE", lat: 37.8001, lon: -122.40, sog: 0, time: new Date("2026-12-01T01:22:00Z").toISOString() };
   const both = L.trackVessels(g8, L.buildSchedule(g8, at), [gg, { mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: at.toISOString() }], at);
