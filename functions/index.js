@@ -20,6 +20,9 @@ const vesselDoc = () => getFirestore().doc("live/vessels");
 const BAY511_KEY = defineSecret("BAY511_KEY");
 const MARINETRAFFIC_KEY = defineSecret("MARINETRAFFIC_KEY"); // set to "-" if you don't have one
 const AISSTREAM_KEY = defineSecret("AISSTREAM_KEY"); // set to "-" if you don't have one
+// SF Bay Ferry's own real-time feed (GTFS-Realtime through Swiftly). Set to "-" to use 511 for its boats.
+const SWIFTLY_KEY = defineSecret("SWIFTLY_API_KEY");
+const SWIFTLY_AGENCY = defineString("SWIFTLY_AGENCY", { default: "sfbay-ferry" });
 const OPERATOR = defineString("GG_OPERATOR_ID", { default: "GF" }); // 511 operator id for Golden Gate Ferry
 // A second operator shown on the same board, with boats and predictions from 511. Empty = none.
 const OPERATOR2 = defineString("SB_OPERATOR_ID", { default: "SB" }); // San Francisco Bay Ferry
@@ -209,9 +212,26 @@ const handlers = {
       return { predictions: L.parseStopMonitoring(L.parseJson511(await res.text())) };
     }).catch((err) => ({ predictions: [], stale: true, error: String(err.message || err) }));
     const op2 = OPERATOR2.value().trim();
-    const [a, b] = await Promise.all([one("live", 600, OPERATOR.value()), op2 ? one(`live${op2}`, 120, op2) : null]);
+    // The second operator's own feed when we have a key for it (two requests each 30 s, against
+    // Swiftly's 180 per 15 min); 511's copy of it when we don't, or when that fails or comes back empty.
+    const sw = keyOf(SWIFTLY_KEY), agency = SWIFTLY_AGENCY.value().trim();
+    const own = async () => {
+      if (!op2 || !sw || !agency) return null;
+      try {
+        const r = await cached("liveSwiftly", 30, async () => {
+          const g = (await feed(op2)).data;
+          const [vp, tu] = await Promise.all(["gtfs-rt-vehicle-positions", "gtfs-rt-trip-updates"].map(async (e) =>
+            (await get(`https://api.goswift.ly/real-time/${encodeURIComponent(agency)}/${e}?format=json`, { headers: { Authorization: sw } })).json()));
+          const out = L.swiftlyPredictions(vp, tu, g);
+          if (!out.predictions.length && !out.idle.length) throw new Error("Swiftly: empty feed");
+          return { ...out, feed: "Swiftly" };
+        });
+        return r.stale ? null : r;
+      } catch (err) { console.error("live: Swiftly", err); return null; }
+    };
+    const [a, b] = await Promise.all([one("live", 600, OPERATOR.value()), own().then((r) => r || (op2 ? one(`live${op2}`, 120, op2) : null))]);
     const stale = b ? b.stale : a.stale; // the feed that has predictions decides whether to retry
-    return { predictions: [...a.predictions, ...(b?.predictions || [])], cachedAt: (b || a).cachedAt, ...(stale ? { stale } : {}) };
+    return { predictions: [...a.predictions, ...(b?.predictions || [])], ...(b?.idle ? { idle: b.idle } : {}), ...(b ? { feed: b.feed || "511" } : {}), cachedAt: (b || a).cachedAt, ...(stale ? { stale } : {}) };
   },
 
   async alerts() {
@@ -278,9 +298,9 @@ const handlers = {
     if (withSb && parts?.sb) {
       try {
         const live = await handlers.live();
-        const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes);
+        const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes, live.idle || []);
         vessels.push(...boats);
-        also = "511";
+        also = live.feed || "511";
         await learnSbFleet(boats.map((v) => v.name)).catch((err) => console.error("vessels: fleet names", err));
       } catch (err) { console.error("vessels: 511 boats", err); }
     }
@@ -482,7 +502,7 @@ exports.sailingRecorder = onSchedule(
     memory: "512MiB",
     maxInstances: 1,
     retryCount: 0,
-    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY, SWIFTLY_KEY],
   },
   async () => {
     // Only while boats are running: nothing to record in the evening after the last sailing.
@@ -500,7 +520,7 @@ exports.api = onRequest(
     maxInstances: 1, // single instance = one shared cache = predictable 511/MarineTraffic usage
     timeoutSeconds: 60,
     memory: "512MiB",
-    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY, SWIFTLY_KEY],
   },
   async (req, res) => {
     const name = req.path.replace(/^\/(api\/)?/, "").replace(/\/$/, "");

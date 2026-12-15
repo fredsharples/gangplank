@@ -278,7 +278,10 @@ function routeBoats() {
   const n = nowMin(), fc = forecasts();
   for (const d of r?.directions || []) for (const t of d.trips) { const b = t.dep >= n - 10 && t.dep <= n + 90 && fc.get(t.tripId)?.boat; if (b?.next) ids.add(b.next.tripId); }
   const mine = (v) => !v.operator || !r?.operator || v.operator === r.operator; // not the other operator's spare boats
-  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId) || (!v.trip && !v.next && mine(v) && (!v.lastRoute || v.lastRoute === r?.id)));
+  // An operator-reported boat on no sailing (SF Bay Ferry's, tied up for the day or at its yard)
+  // shows on the routes that call at the terminal it is nearest, not on all of that operator's.
+  const here = (v) => !v.via || !r || terminalsOf(r).includes(v.nearest?.terminal);
+  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId) || (!v.trip && !v.next && mine(v) && here(v) && (!v.lastRoute || v.lastRoute === r?.id)));
 }
 const sortedRoutes = (rs) => rs.slice().sort((a, b) => routeRank(a) - routeRank(b) || routeName(a).localeCompare(routeName(b)));
 
@@ -751,12 +754,14 @@ function boatDetails(v, linkName) {
 function renderVessels() {
   const vd = state.vessels;
   const vs = routeBoats().sort((a, b) => isStale(a) - isStale(b) || (b.state === "underway") - (a.state === "underway") || (b.sog || 0) - (a.sog || 0)); // live boats first
-  // Golden Gate's boats come from AIS; SF Bay Ferry reports its own through 511.
+  // Golden Gate's boats come from AIS; SF Bay Ferry reports its own (its feed, or 511's copy of it).
   // Some of those may show a fresher AIS position.
-  const prov = (vs.length ? vs.every((v) => v.source === "511") : vd?.also && opRank(currentRoute() || {}) > 0) ? "511"
-    : vs.some((v) => v.via === "511") ? `511 and ${vs.find((v) => v.via === "511" && v.source !== "511").source}` : vd?.provider;
+  const feedName = (x) => (x === "Swiftly" ? "SF Bay Ferry" : x);
+  const fed = vs.filter((v) => v.via), mixed = fed.find((v) => v.source !== v.via);
+  const ownFeed = vs.length ? fed.length === vs.length && !mixed : !!vd?.also && opRank(currentRoute() || {}) > 0;
+  const prov = ownFeed ? feedName(fed[0]?.via || vd.also) : mixed ? `${feedName(mixed.via)} and ${mixed.source}` : vd?.provider;
   $("vprov").textContent = (prov ? `via ${prov}` : "") + (vd?.held ? ` · ${vd.held} from last known position` : "");
-  $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? [vd.provider, vd.also].filter(Boolean).join(" and ") : "AIS";
+  $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? [vd.provider, vd.also && feedName(vd.also)].filter(Boolean).join(" and ") : "AIS";
   initMap();
   drawRoute(currentRoute());
   drawGate();
@@ -769,7 +774,7 @@ function renderVessels() {
     const moving = v.state === "underway";
     return `<li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${moving ? '<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange)"/>' : '<circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="3"/>'}</svg>
       <div>${boatDetails(v, true)}</div></li>`;
-  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries ${prov === "511" ? "are reporting a position right now" : "have reported a position in the last few hours"}.</span></li>`;
+  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries ${ownFeed ? "are reporting a position right now" : "have reported a position in the last few hours"}.</span></li>`;
 }
 
 function render() {

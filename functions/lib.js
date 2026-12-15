@@ -1251,7 +1251,54 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
 // -> boats shaped like trackVessels', so the board shows both operators' the same way. No guessing:
 // the operator says which boat is on which sailing. schedule: that operator's buildSchedule; g: its feed.
 // fixes: AIS fixes of its fleet; a newer one replaces the position 511 gave (and adds speed and course).
-function siriVessels(predictions, schedule, g, now = new Date(), fixes = []) {
+// SF Bay Ferry's own real-time feed (GTFS-Realtime through Swiftly, as JSON): vehicle positions and
+// trip updates -> predictions shaped like parseStopMonitoring's, so siriVessels reads either. The
+// boat's position, speed (m/s in the feed) and course ride on the records of the trip it is on;
+// its later trips' records carry no position. idle: boats on no trip, where they last reported.
+// g: the operator's GTFS (for stop names).
+function swiftlyPredictions(positions, updates, g, feed = "Swiftly") {
+  const iso = (sec) => (Number(sec) > 0 ? new Date(Number(sec) * 1000).toISOString() : null);
+  const stopName = new Map((g?.stops || []).map((x) => [String(x.stop_id), x.stop_name]));
+  const real = (id) => !!id && !/schedBasedVehicle/i.test(id); // Swiftly's stand-in for a boat it can't see
+  const byTrip = new Map();
+  for (const e of arr(pick(updates || {}, "entity"))) {
+    const u = pick(e, "tripUpdate", "trip_update"); if (!u) continue;
+    const tripId = String(pick(pick(u, "trip") || {}, "tripId", "trip_id") || ""), veh = String(pick(pick(u, "vehicle") || {}, "label", "id") || "");
+    if (!tripId || !real(veh)) continue;
+    byTrip.set(`${veh}|${tripId}`, arr(pick(u, "stopTimeUpdate", "stop_time_update")).map((x) => ({
+      stopId: String(pick(x, "stopId", "stop_id") || ""),
+      arr: iso(pick(pick(x, "arrival") || {}, "time")), dep: iso(pick(pick(x, "departure") || {}, "time")),
+    })).filter((x) => x.stopId));
+  }
+  const out = [], idle = [], on = new Set();
+  for (const e of arr(pick(positions || {}, "entity"))) {
+    const v = pick(e, "vehicle"); if (!v) continue;
+    const name = String(pick(pick(v, "vehicle") || {}, "label", "id") || ""), pos = pick(v, "position") || {};
+    const lat = num(pick(pos, "latitude")), lon = num(pick(pos, "longitude"));
+    if (!real(name) || lat == null || lon == null) continue;
+    const speed = num(pick(pos, "speed")), at = { lat, lon, recordedAt: iso(pick(v, "timestamp")), sog: speed != null ? Math.round(speed * 1.94384 * 10) / 10 : null, cog: num(pick(pos, "bearing")) };
+    const tripId = String(pick(pick(v, "trip") || {}, "tripId", "trip_id") || "");
+    if (!tripId) { idle.push({ name, ...at, time: at.recordedAt }); continue; }
+    const key = `${name}|${tripId}`, stopId = String(pick(v, "stopId", "stop_id") || "");
+    const stopped = /STOPPED_AT/i.test(String(pick(v, "currentStatus", "current_status") || ""));
+    const calls = [...(byTrip.get(key) || [])];
+    if (stopId && !calls.some((c) => c.stopId === stopId)) calls.unshift({ stopId, arr: null, dep: null }); // where it is, or is heading
+    on.add(key);
+    for (const c of calls) out.push({ tripId, line: "", stopId: c.stopId, stopName: stopName.get(c.stopId) || "", destination: "", vehicle: name, operator: "", feed,
+      ...at, atStop: stopped && c.stopId === stopId, aimedArr: null, expectedArr: c.arr, aimedDep: null, expectedDep: c.dep || c.arr });
+  }
+  for (const [key, calls] of byTrip) {
+    if (on.has(key)) continue;
+    const [vehicle, tripId] = key.split("|");
+    for (const c of calls) out.push({ tripId, line: "", stopId: c.stopId, stopName: stopName.get(c.stopId) || "", destination: "", vehicle, operator: "", feed,
+      lat: null, lon: null, atStop: false, recordedAt: null, aimedArr: null, expectedArr: c.arr, aimedDep: null, expectedDep: c.dep || c.arr });
+  }
+  return { predictions: out, idle };
+}
+
+// idle: the operator's boats on no sailing ([{ name, lat, lon, time, sog, cog }], swiftlyPredictions),
+// shown where they last reported.
+function siriVessels(predictions, schedule, g, now = new Date(), fixes = [], idle = []) {
   const { minutes } = pacificNow(now);
   const whole = new Map();
   for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
@@ -1289,8 +1336,9 @@ function siriVessels(predictions, schedule, g, now = new Date(), fixes = []) {
     // 511 can say "at stop" for a boat still sailing in to start its run; believe that only at the dock.
     const dock = terminals.find(([n]) => n === t.stops[c0.k]);
     const atStop = c0.atStop && (!dock || Math.hypot(dock[1][0] - xy[0], dock[1][1] - xy[1]) < AT_STOP_KM);
-    const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: fix ? fix.source || "AIS" : "511", via: "511",
-      lat: at.lat, lon: at.lon, sog: fix?.sog ?? null, cog: fix?.cog ?? null, heading: fix?.heading ?? null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
+    const feed = c0.feed || "511"; // who says which boat is on which sailing
+    const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: fix ? fix.source || "AIS" : feed, via: feed,
+      lat: at.lat, lon: at.lon, sog: fix ? fix.sog ?? null : c0.sog ?? null, cog: fix ? fix.cog ?? null : c0.cog ?? null, heading: fix?.heading ?? null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
       nearest: { terminal, km: Math.round(km * 100) / 100 }, state: atStop ? "docked" : "underway", trip: null, next: null };
     const m = t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes;
     if (c0.k === 0) {
@@ -1308,12 +1356,22 @@ function siriVessels(predictions, schedule, g, now = new Date(), fixes = []) {
       const eta = stopEtas.at(-1).eta;
       const end = terminals.find(([n]) => n === t.to);
       const remainingKm = p && p.d < 1.5 ? Math.max(0, line.total - p.along) : end ? Math.hypot(end[1][0] - xy[0], end[1][1] - xy[1]) : 0;
-      if (!fix && p && p.d < 1.5 && !atStop) v.cog = v.heading = Math.round(p.bearing);
+      if (!fix && v.cog == null && p && p.d < 1.5 && !atStop) v.cog = v.heading = Math.round(p.bearing);
       v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
       const n = t.block && byBlock[t.block].find((x) => x.dep > t.dep);
       if (n) { const estDep = Math.max(n.dep, eta + TURNAROUND_MIN); v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep }; }
     }
     out.push(v);
+  }
+  const op = schedule.routes[0]?.operator || null;
+  for (const b of idle) {
+    if (!b.name || boats.has(b.name) || b.lat == null || b.lon == null) continue;
+    const xy = toXY(b.lat, b.lon), time = b.time || now.toISOString();
+    const [terminal, km] = terminals.map(([n, q]) => [n, Math.hypot(q[0] - xy[0], q[1] - xy[1])]).sort((x, y) => x[1] - y[1])[0] || [null, Infinity];
+    const ageSec = Math.max(0, Math.round((now - Date.parse(time)) / 1000)), sog = b.sog ?? null;
+    out.push({ mmsi: `${op || "511"}-${b.name}`, name: b.name.toUpperCase(), operator: op, source: b.feed || "Swiftly", via: b.feed || "Swiftly",
+      lat: b.lat, lon: b.lon, sog, cog: b.cog ?? null, heading: null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
+      nearest: { terminal, km: Math.round(km * 100) / 100 }, state: (sog ?? 0) >= MOVING_KN ? "underway" : km < 0.5 ? "docked" : "stopped", trip: null, next: null });
   }
   return out;
 }
@@ -1329,7 +1387,7 @@ function marineZonesFor(route, terminals = {}) {
   return lats.length && lats.every((lat) => lat < BRIDGE_LAT) ? ["PZZ531"] : ["PZZ530"];
 }
 
-module.exports = { decodeEntities, tidyText,
+module.exports = { decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,

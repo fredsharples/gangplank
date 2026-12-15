@@ -3,7 +3,7 @@
 A mobile-first page for riders of Golden Gate Ferry (Larkspur, Sausalito, Tiburon, Angel Island) and San Francisco Bay Ferry (Vallejo, Richmond, Oakland & Alameda, Alameda Seaplane, Harbor Bay, South San Francisco and the Oakland Alameda water shuttle). For each sailing it answers: when is it scheduled, when will it actually go (estimated from the boat's live position), and which boat it is. Link straight to a route with `?route=larkspur`, `?route=sausalito`, `?route=vallejo` and so on. It shows:
 
 - **Today's departures** from 511's GTFS feed, combined with 511 real-time predictions ("6 min late", "in 18 min"). You can switch routes and directions, and the page remembers your choice.
-- **Live vessel positions** on a map, plus a list showing speed, heading and age of each fix. Golden Gate's boats come from AIS and are matched to sailings by the tracker. SF Bay Ferry reports its own through 511 (which boat, where, on which sailing), so nothing is inferred for them. Where AIS has a newer position for a boat 511 has named, the board shows that position, with speed and heading; the sailing still comes from 511.
+- **Live vessel positions** on a map, plus a list showing speed, heading and age of each fix. Golden Gate's boats come from AIS and are matched to sailings by the tracker. SF Bay Ferry reports its own (which boat, where, on which sailing), so nothing is inferred for them: through its own GTFS-Realtime feed at Swiftly when `SWIFTLY_API_KEY` is set (positions a few seconds old, with speed and course, including boats tied up on no sailing), and through 511's copy when it isn't or that feed fails. Where AIS has a newer position for a boat 511 has named, the board shows that position, with speed and heading; the sailing still comes from 511.
 - **Golden Gate Ferry service alerts** from 511, plus the ferry alerts on Golden Gate's own [Service Alerts page](https://www.goldengate.org/service-alerts/), such as ticketing, parking and king tides. An alert both sources publish is shown once. Alerts that affect the route you're viewing are highlighted.
 - **SF Bay marine alerts** from the National Weather Service for zones PZZ530 and PZZ531 (SF Bay north and south of the Bay Bridge); each route shows the advisories for the water it crosses. Advisories that fall outside sailing hours are shown muted. This includes Small Craft Advisories, Gale Warnings and Special Marine Warnings.
 
@@ -37,6 +37,7 @@ cd functions && npm install && npm test && cd ..
 firebase functions:secrets:set BAY511_KEY
 firebase functions:secrets:set MARINETRAFFIC_KEY   # enter - if you don't have one
 firebase functions:secrets:set AISSTREAM_KEY       # enter - if you don't have one
+firebase functions:secrets:set SWIFTLY_API_KEY     # SF Bay Ferry's own feed (goswift.ly/api-key); enter - to use 511 for its boats
 cp functions/.env.example functions/.env   # then set NWS_CONTACT to your email (NWS asks for a contact in the User-Agent)
 firebase deploy
 ```

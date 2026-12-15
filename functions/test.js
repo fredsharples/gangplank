@@ -743,4 +743,29 @@ assert.equal(typeof fn.api, "function");
   assert.equal(al.description, "SF-SAUS 10:15 AM is delayed SAUS-SF 10:55 AM is delayed");
 }
 
+// ---- SF Bay Ferry's own feed (GTFS-Realtime as JSON) -> predictions siriVessels can read ----
+{
+  const gs = { stops: [{ stop_id: "A", stop_name: "Oakland Ferry Terminal" }, { stop_id: "B", stop_name: "San Francisco Ferry Building Gate G" }] };
+  const vp = { entity: [
+    { id: "Argo", vehicle: { trip: { tripId: "t1" }, position: { latitude: 37.79, longitude: -122.28, speed: 10, bearing: 25 }, currentStatus: "IN_TRANSIT_TO", stopId: "B", timestamp: "1797344321", vehicle: { id: "Argo", label: "Argo" } } },
+    { id: "Karl", vehicle: { trip: { tripId: "t9" }, position: { latitude: 37.73, longitude: -122.25, speed: 0 }, currentStatus: "STOPPED_AT", stopId: "A", timestamp: "1797344319", vehicle: { id: "Karl" } } },
+    { id: "Peralta", vehicle: { position: { latitude: 37.77, longitude: -122.3, speed: 0 }, timestamp: "1797344323", vehicle: { id: "Peralta", label: "Peralta" } } },
+  ] };
+  const tu = { entity: [
+    { tripUpdate: { trip: { tripId: "t1" }, vehicle: { id: "Argo" }, stopTimeUpdate: [{ stopId: "B", arrival: { time: "1797345000" } }] } },
+    { tripUpdate: { trip: { tripId: "t2" }, vehicle: { id: "Argo" }, stopTimeUpdate: [{ stopId: "B", departure: { time: "1797346000" } }, { stopId: "A", arrival: { time: "1797347000" } }] } },
+    { tripUpdate: { trip: { tripId: "t3" }, vehicle: { id: "block_OA AM2_schedBasedVehicle" }, stopTimeUpdate: [{ stopId: "A", departure: { time: "1797346000" } }] } },
+  ] };
+  const { predictions, idle } = L.swiftlyPredictions(vp, tu, gs);
+  assert.deepEqual(idle.map((b) => [b.name, b.lat, b.time]), [["Peralta", 37.77, "2026-12-15T14:18:43.000Z"]]);
+  const on = predictions.filter((p) => p.tripId === "t1");
+  assert.equal(on.length, 1);
+  assert.deepEqual([on[0].vehicle, on[0].stopName, on[0].lat, on[0].sog, on[0].cog, on[0].atStop, on[0].expectedArr, on[0].feed],
+    ["Argo", "San Francisco Ferry Building Gate G", 37.79, 19.4, 25, false, "2026-12-15T14:30:00.000Z", "Swiftly"]);
+  assert.deepEqual(predictions.filter((p) => p.tripId === "t2").map((p) => [p.stopId, p.lat, p.expectedDep]), [["B", null, "2026-12-15T14:46:40.000Z"], ["A", null, "2026-12-15T15:03:20.000Z"]], "later trips carry no position");
+  const karl = predictions.filter((p) => p.vehicle === "Karl");
+  assert.deepEqual(karl.map((p) => [p.stopId, p.atStop]), [["A", true]], "a boat with no trip update still has the stop it is at");
+  assert.ok(!predictions.some((p) => p.tripId === "t3"), "schedule-based stand-ins aren't boats");
+}
+
 console.log("all tests passed");
