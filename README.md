@@ -50,6 +50,11 @@ Then open `https://<project>.web.app` and add it to your home screen.
 
 Golden Gate's Service Alerts page is fetched at most once an hour (`GG_PAGE_MAX_AGE_MIN` in `index.js`). The copy is kept in Firestore (`cache/ggAlertsPage`) and shared by every function and instance. The page's ferry alerts and its rider-alert bulletins (sailings replaced by buses) both come from that copy. If the site doesn't answer, the last copy is used.
 
+Swiftly allows 180 requests per 15 minutes per key. The board asks for SF Bay Ferry's vehicle positions and trip updates (2 requests) at most every 30 seconds, about 60 per 15 minutes. Two safeguards keep it under the limit:
+
+- **Shared budget:** every request is counted in Firestore (`quota/swiftly`), across every function and instance, and the board stops at 150 per window. Past that, it uses 511 for SF Bay Ferry until the window turns.
+- **Back-off:** after a failed call, the board waits 60 seconds before asking Swiftly again. After a 429, it waits for as long as Swiftly's `Retry-After` header says, or 5 minutes if it says nothing.
+
 MarineTraffic bills in credits for each call. `VESSEL_TTL_SECONDS` (default 90) sets how often the function calls it.
 
 ## Check these on first deploy

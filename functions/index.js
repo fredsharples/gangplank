@@ -198,6 +198,28 @@ async function schedules() {
 }
 const routeTerminals = (sched) => sched.routes.map((x) => ({ id: x.id, terminals: [...new Set(x.directions.flatMap((d) => [d.from, d.to]))] }));
 
+// ---- Swiftly's limit: 180 requests per 15 min per key ----
+// Every request is counted in Firestore (quota/swiftly), shared by every function and instance, and
+// the board stops at SWIFTLY_BUDGET, falling back to 511 until the window turns. After a failure
+// this instance waits SWIFTLY_FAIL_PAUSE_S (a 429: its Retry-After, or SWIFTLY_429_PAUSE_S).
+const SWIFTLY_BUDGET = 150, SWIFTLY_WINDOW_MS = 15 * 60000;
+const SWIFTLY_FAIL_PAUSE_S = 60, SWIFTLY_429_PAUSE_S = 300;
+const swiftlyPause = { until: 0 };
+async function swiftlyBudget(n) {
+  const ref = getFirestore().doc("quota/swiftly");
+  try {
+    return await getFirestore().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const r = L.budgetStep(snap.exists ? snap.data() : null, Date.now(), n, SWIFTLY_BUDGET, SWIFTLY_WINDOW_MS);
+      if (r.ok) tx.set(ref, r.next);
+      return r.ok;
+    });
+  } catch (err) {
+    console.error("swiftlyBudget", err);
+    return false; // can't count: don't risk it, use 511
+  }
+}
+
 const handlers = {
   async schedule() {
     const { gf, sb } = await schedules();
@@ -217,17 +239,32 @@ const handlers = {
     const sw = keyOf(SWIFTLY_KEY), agency = SWIFTLY_AGENCY.value().trim();
     const own = async () => {
       if (!op2 || !sw || !agency) return null;
+      if (Date.now() < swiftlyPause.until) return null; // backing off after a failure: 511 meanwhile
       try {
         const r = await cached("liveSwiftly", 30, async () => {
           const g = (await feed(op2)).data;
-          const [vp, tu] = await Promise.all(["gtfs-rt-vehicle-positions", "gtfs-rt-trip-updates"].map(async (e) =>
-            (await get(`https://api.goswift.ly/real-time/${encodeURIComponent(agency)}/${e}?format=json`, { headers: { Authorization: sw } })).json()));
+          // Two requests, counted against the budget all instances share; over it, 511 instead.
+          if (!(await swiftlyBudget(2))) throw new Error("Swiftly: request budget for this 15 min used up");
+          const [vp, tu] = await Promise.all(["gtfs-rt-vehicle-positions", "gtfs-rt-trip-updates"].map(async (e) => {
+            const res = await fetch(`https://api.goswift.ly/real-time/${encodeURIComponent(agency)}/${e}?format=json`, { headers: { Authorization: sw }, signal: AbortSignal.timeout(20000) });
+            if (res.status === 429) {
+              const wait = Number(res.headers.get("retry-after"));
+              swiftlyPause.until = Date.now() + (Number.isFinite(wait) && wait > 0 ? wait * 1000 : SWIFTLY_429_PAUSE_S * 1000);
+            }
+            if (!res.ok) throw new Error(`api.goswift.ly ${res.status}`);
+            return res.json();
+          }));
           const out = L.swiftlyPredictions(vp, tu, g);
           if (!out.predictions.length && !out.idle.length) throw new Error("Swiftly: empty feed");
           return { ...out, feed: "Swiftly" };
         });
         return r.stale ? null : r;
-      } catch (err) { console.error("live: Swiftly", err); return null; }
+      } catch (err) {
+        console.error("live: Swiftly", err);
+        // Don't let every page load retry at once: wait before asking Swiftly again.
+        swiftlyPause.until = Math.max(swiftlyPause.until, Date.now() + SWIFTLY_FAIL_PAUSE_S * 1000);
+        return null;
+      }
     };
     const [a, b] = await Promise.all([one("live", 600, OPERATOR.value()), own().then((r) => r || (op2 ? one(`live${op2}`, 120, op2) : null))]);
     const stale = b ? b.stale : a.stale; // the feed that has predictions decides whether to retry

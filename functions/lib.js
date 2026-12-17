@@ -921,6 +921,15 @@ function sailingNear(schedule, now = new Date(), padMin = 15) {
   })));
 }
 
+// A request budget per fixed window (Swiftly allows 180 requests per 15 min): state is
+// { window, used } as stored; returns whether n more requests fit, and the state to store.
+function budgetStep(state, now, n, limit, windowMs) {
+  const window = Math.floor(now / windowMs) * windowMs;
+  const used = state && state.window === window ? state.used || 0 : 0;
+  if (used + n > limit) return { ok: false, next: { window, used } };
+  return { ok: true, next: { window, used: used + n } };
+}
+
 // Two writers (the board's function and the sailing recorder) each hold a copy of the day's log.
 // Merge ours into what's stored: the later claim on a trip wins; one we dropped goes only if the
 // stored copy is still that same claim.
@@ -1392,5 +1401,5 @@ module.exports = { decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
 };

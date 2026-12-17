@@ -544,6 +544,18 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(L.sailingNear({ routes: [] }, at("12:00")), false, "no service");
 }
 
+// ---- request budget per window (Swiftly: 180 per 15 min; the board keeps to 150) ----
+{
+  const W = 15 * 60000, t0 = Date.parse("2026-12-17T20:00:00Z");
+  let st = null, ok = 0;
+  for (let i = 0; i < 80; i++) { const r = L.budgetStep(st, t0 + i * 1000, 2, 150, W); st = r.next; ok += r.ok; }
+  assert.equal(ok, 75, "75 pairs of requests fit in 150");
+  assert.equal(st.used, 150);
+  assert.equal(L.budgetStep(st, t0 + W - 1, 2, 150, W).ok, false, "still the same window");
+  const next = L.budgetStep(st, t0 + W, 2, 150, W);
+  assert.deepEqual([next.ok, next.next.used], [true, 2], "a new window starts afresh");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");
