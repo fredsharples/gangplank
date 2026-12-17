@@ -576,6 +576,9 @@ assert.equal(typeof fn.api, "function");
   assert.deepEqual(L.gateNotices(a, sfGates).map((n) => [n.closed, n.use, n.alertId]), [[["C", "E"], "B", "gg-557"]]);
   assert.deepEqual(L.gateNotices([{ header: "All sailings from San Francisco depart from Gate E" }], sfGates).map((n) => [n.closed, n.use]), [[["B", "C"], "E"]]);
   assert.deepEqual(L.gateNotices(a, []), [], "no gate list: nothing to close");
+  // GG's later wording, with no verb: "ALL GGFERRY TRIPS FROM SF OUT OF GATE B".
+  assert.deepEqual(L.gateNotices([{ id: "gg-562", header: "12/17 ALL GGFERRY TRIPS FROM SF OUT OF GATE B UNTIL FURTHER NOTICE" }], sfGates).map((n) => [n.closed, n.use]), [[["C", "E"], "B"]]);
+  assert.deepEqual(L.gateNotices([{ header: "SF CUSTOMERS BUY TICKETS FROM GATE C" }], sfGates), [], "tickets, not sailings");
   // Merged with 511's: the same headline once.
   const merged = L.mergeAlerts([{ id: "1", header: "12/8 All GGFerry service from SF departs Gate B" }], a);
   assert.deepEqual(merged.map((x) => x.id), ["1", "gg-155", "gg-364", "gg-411"]);

@@ -445,9 +445,10 @@ const CLOSED_RE = /\bGates?\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b(?:(?!\bGate)[
 const CLOSED_RE2 = /\b(?:closure|closing|shutdown)\s+of\s+Gates?\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b/gi;
 const USE_RE = /\b(?:board(?:ing)?|depart(?:ing|ures?)?|arriv(?:e|ing|als?)|dock(?:ing)?|use|using|relocated|moved|operat(?:e|ing))\b[^.;]{0,40}?\b(?:at|from|to|out of|via)\s+Gate\s+([A-Z])\b/gi;
 const letters = (s) => s.toUpperCase().match(/\b[A-Z]\b/g) || [];
-// "12/8 ALL GGFERRY SERVICE FROM SF DEPARTS GATE B": every SF sailing leaves from one gate, so
+// "12/8 ALL GGFERRY SERVICE FROM SF DEPARTS GATE B", "12/17 ALL GGFERRY TRIPS FROM SF OUT OF GATE B":
+// every SF sailing leaves from one gate, so
 // the terminal's other gates are out of use (Golden Gate's way of saying Gate C is closed).
-const ALL_FROM_RE = /\ball\b[^.;]{0,40}?\b(?:service|sailings?|ferries|ferry|departures|boats)\b[^.;]{0,30}?\bfrom\s+(SF|San Francisco)\b[^.;]{0,20}?\b(?:departs?|depart(?:ing|ures?)|leaves?|boards?|boarding|operates?)\b[^.;]{0,15}?\b(?:from|at|out of)?\s*Gate\s+([A-Z])\b/i;
+const ALL_FROM_RE = /\ball\b[^.;]{0,40}?(?:\b|gg)(?:service|sailings?|trips?|ferries|ferry|departures|boats)\b[^.;]{0,30}?\bfrom\s+(SF|San Francisco)\b[^.;]{0,25}?(?:\b(?:departs?|depart(?:ing|ures?)|leaves?|leaving|boards?|boarding|operates?|operating|uses?|using)\b[^.;]{0,15}?)?\b(?:from|at|out of|via)?\s*Gate\s+([A-Z])\b/i;
 // gates: the timetable's gate stops ([{ terminal, gate }], gateStops), to name the gates an
 // "all sailings use Gate X" alert closes.
 function gateNotices(alerts, gates = []) {

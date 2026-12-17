@@ -250,7 +250,7 @@ const handlers = {
       gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routeTerminals(gf.sched)).map((a) => ({ ...a, operator: OPERATOR.value() }));
     } catch (err) { console.error("alerts: goldengate.org", err); }
     const alerts = L.mergeAlerts(r.alerts, gg);
-    return { ...r, alerts: [...alerts, ...(r2?.alerts || [])], gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings(), changes: sailingChanges };
+    return { ...r, alerts: [...alerts, ...(r2?.alerts || [])], gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)].map((n) => ({ ...n, operator: OPERATOR.value() })) /* Golden Gate's gates only */, buses: await busSailings(), changes: sailingChanges };
   },
 
   async marine() {
@@ -530,7 +530,9 @@ exports.api = onRequest(
     try {
       const data = await handler();
       // A partial or stale answer is served but never cached: the next request should try again.
-      res.set("Cache-Control", data && (data.degraded || data.stale) ? "no-store" : `public, max-age=30, s-maxage=${TTL_HEADER[name]}`);
+      // The schedule is today's: never let the CDN keep it past midnight (Pacific).
+      const ttl = name === "schedule" ? Math.max(60, Math.min(TTL_HEADER.schedule, (1440 - L.pacificNow().minutes) * 60 - 30)) : TTL_HEADER[name];
+      res.set("Cache-Control", data && (data.degraded || data.stale) ? "no-store" : `public, max-age=30, s-maxage=${ttl}`);
       res.json(data);
     } catch (err) {
       res.set("Cache-Control", "no-store");
