@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// Hourly health check of the live board: node scripts/monitor.js [--no-browser]
+// Compares what the board serves (/api/*) with Golden Gate's own alerts page and with itself
+// (AIS-tracked boats vs the timetable, SF Bay Ferry's reported boats), then loads the page on a
+// phone-sized screen and looks for script errors and text running out of its box.
+// Prints one line per finding; exits 1 if any finding is an error.
+const L = require("../functions/lib");
+
+const SITE = process.env.SITE || "https://ggferry-board-ob8c.web.app";
+const GG_ALERTS = "https://www.goldengate.org/service-alerts/";
+const SPAULDING = ["MARIN", "SONOMA", "SAN FRANCISCO"];
+const findings = [];
+const add = (level, what) => findings.push({ level, what });
+const hm = (m) => (m == null ? "-" : `${Math.floor(m / 60) % 24}:${String(Math.round(m) % 60).padStart(2, "0")}`);
+
+async function get(url, json = true) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(60000), headers: { "User-Agent": "gangplank-monitor" } });
+  if (!res.ok) throw new Error(`${url} ${res.status}`);
+  return json ? res.json() : res.text();
+}
+
+async function main() {
+  const t = `?t=${Date.now()}`; // past the CDN, like the page's refresh button
+  const [sched, alerts, vessels, live] = await Promise.all(["schedule", "alerts", "vessels", "live"].map((e) =>
+    get(`${SITE}/api/${e}${t}`).catch((err) => { add("error", `/api/${e} failed: ${err.message}`); return null; })));
+  const now = L.pacificNow();
+  console.log(`checked ${new Date().toISOString()} (Pacific ${hm(now.minutes)} on ${now.ymd})`);
+
+  // --- schedule ---
+  if (sched) {
+    if (sched.serviceDate !== now.ymd) add("error", `schedule is for ${sched.serviceDate}, today is ${now.ymd}`);
+    if (!sched.tomorrow?.routes?.length) add("warn", "no tomorrow schedule");
+    for (const r of sched.routes) if (r.carried) add("warn", `${r.operator} ${r.id}: timetable carried forward from its last published week`);
+    const ops = new Set(sched.routes.map((r) => r.operator));
+    for (const op of ["GF", "SB"]) if (!ops.has(op)) add("warn", `no ${op} routes in today's schedule`);
+  }
+
+  // --- alerts: Golden Gate's page vs the board, and gate closures ---
+  let ggAlerts = [];
+  try {
+    const routes = (sched?.routes || []).filter((r) => r.operator === "GF").map((r) => ({ id: r.id, terminals: [...new Set(r.directions.flatMap((d) => [d.from, d.to]))] }));
+    ggAlerts = L.parseGgFerryAlerts(await get(GG_ALERTS, false), routes);
+  } catch (err) { add("warn", `Golden Gate alerts page: ${err.message}`); }
+  if (alerts) {
+    const onBoard = new Set(alerts.alerts.map((a) => a.id));
+    for (const a of ggAlerts) if (!onBoard.has(a.id)) add("warn", `GG alert not on the board yet (board reads the page hourly): ${a.header}`);
+    for (const a of alerts.alerts) if (a.source === "goldengate.org" && ggAlerts.length && !ggAlerts.some((g) => g.id === a.id)) add("info", `board still shows a GG alert the page has dropped: ${a.header}`);
+    const gateTalk = alerts.alerts.filter((a) => /\bgate\s+[a-z]\b/i.test(`${a.header} ${a.description}`) && /\b(closed|closure|out of|depart|trips|sailings|service)\b/i.test(`${a.header} ${a.description}`) && !/ticket/i.test(a.header));
+    if (gateTalk.length && !alerts.gateNotices?.length) add("error", `alerts mention gates but the board has no gate notice: ${gateTalk.map((a) => a.header).join(" | ")}`);
+    for (const n of alerts.gateNotices || []) add("info", `gate notice: ${n.closed.join(",")} closed${n.use ? `, use ${n.use}` : ""} (${n.text})`);
+  }
+
+  // --- boats: AIS-tracked Golden Gate boats and SF Bay Ferry's reported ones ---
+  if (vessels) {
+    if (vessels.degraded) add("error", "/api/vessels is degraded: boats not matched to sailings");
+    const vs = vessels.vessels || [];
+    const fresh = vs.filter((v) => !v.stale);
+    if (!fresh.length && now.minutes > 6 * 60 && now.minutes < 21 * 60) add("warn", "no live boats during service hours");
+    const claimed = new Map();
+    for (const v of vs) {
+      const tag = `${v.operator || "GF"} ${v.name}`;
+      for (const k of ["trip", "next"]) if (v[k]) {
+        const prev = claimed.get(v[k].tripId);
+        if (prev) add("error", `${tag} and ${prev} both have sailing ${v[k].tripId} (${v[k].from} ${hm(v[k].dep)})`);
+        claimed.set(v[k].tripId, tag);
+      }
+      if (v.stale) continue;
+      if (v.trip && !v.trip.assumed && v.trip.arrDelay > 20) add("warn", `${tag}: ${v.trip.from}>${v.trip.to} ${hm(v.trip.dep)} shown ${v.trip.arrDelay} min late (check it isn't the wrong sailing)`);
+      if (v.trip && v.trip.arrDelay < 0 && (v.operator || "GF") === "GF") add("warn", `${tag}: shown early (${v.trip.arrDelay}); GG ETAs shouldn't be early`);
+      if (SPAULDING.includes(v.name) && [v.trip, v.next].some((x) => x && x.stops?.includes("Larkspur"))) add("warn", `${tag} (Spaulding class) on a Larkspur sailing`);
+      if (v.state === "underway" && v.sog > 8 && !v.trip && (v.operator || "GF") === "GF") add("info", `${tag} under way at ${v.sog} kn on no sailing (repositioning, or a missed match)`);
+      if (v.next && v.state === "docked" && now.minutes > v.next.dep + 15) add("warn", `${tag} docked, next ${hm(v.next.dep)} is ${now.minutes - v.next.dep} min past`);
+      if (v.state === "docked" && v.nearest?.km > 0.5) add("warn", `${tag} docked but ${v.nearest.km} km from ${v.nearest.terminal}`);
+    }
+    console.log(`boats: ${vs.map((v) => `${v.name}[${v.operator || "GF"} ${v.state}${v.stale ? " stale" : ""}${v.trip ? ` on ${v.trip.from}>${v.trip.to} ${hm(v.trip.dep)} ${v.trip.arrDelay >= 0 ? "+" : ""}${v.trip.arrDelay}` : ""}${v.next ? ` next ${hm(v.next.dep)}` : ""}]`).join(" ")}`);
+  }
+  if (live && !Array.isArray(live.predictions)) add("warn", "/api/live returned no predictions list");
+
+  // --- the page itself, on a phone ---
+  if (!process.argv.includes("--no-browser")) {
+    let chromium;
+    try { ({ chromium } = require("playwright")); } catch { add("info", "playwright not installed: page not checked"); }
+    if (chromium) {
+      const b = await chromium.launch();
+      const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+      const p = await ctx.newPage();
+      const errors = [];
+      p.on("pageerror", (e) => errors.push(e.message));
+      for (const route of ["larkspur", "sausalito", "tiburon"]) {
+        await p.goto(`${SITE}/?route=${route}`, { waitUntil: "networkidle", timeout: 60000 }).catch((e) => add("error", `page ${route}: ${e.message}`));
+        await p.waitForTimeout(2500);
+        for (let d = 0; d < 2; d++) {
+          await p.evaluate((i) => document.querySelectorAll("#dirs button")[i]?.click(), d);
+          await p.waitForTimeout(500);
+          await p.$$eval("details", (ds) => ds.forEach((x) => (x.open = true)));
+          const out = await p.evaluate(() => {
+            const W = document.documentElement.clientWidth;
+            return [...document.querySelectorAll("main *")].filter((e) => !e.closest("#routes") && e.children.length === 0 && e.textContent.trim() && e.getBoundingClientRect().right > W + 1)
+              .map((e) => e.textContent.trim().replace(/\s+/g, " ").slice(0, 80));
+          });
+          const dir = await p.evaluate((i) => document.querySelectorAll("#dirs button")[i]?.textContent.trim(), d);
+          for (const o of out) add("error", `${route} ${dir}: text runs off the screen: "${o}"`);
+          const shown = await p.textContent("#board").catch(() => "");
+          if (/Loading the schedule/.test(shown)) add("error", `${route} ${dir}: schedule never loaded`);
+        }
+      }
+      for (const e of new Set(errors)) add("error", `page script error: ${e}`);
+      await b.close();
+    }
+  }
+
+  for (const f of findings) console.log(`${f.level.toUpperCase().padEnd(5)} ${f.what}`);
+  if (!findings.length) console.log("OK    nothing to report");
+  process.exitCode = findings.some((f) => f.level === "error") ? 1 : 0;
+}
+
+main().catch((err) => { console.error("monitor failed:", err); process.exitCode = 2; });

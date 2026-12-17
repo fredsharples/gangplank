@@ -94,6 +94,17 @@ A changed gate is shown in orange, with the timetable's gate next to it.
 
 Each match is logged in Firestore, one document per service day: `sailings/{YYYYMMDD}` holds `runs` (trip → boat) and `blocks` (boat → block). Today's log is reloaded after a restart or deploy. The last 20 days of the same kind (weekdays, Saturdays or Sundays) give the boat that usually runs each sailing: the boat that ran it on at least half of those days, and on at least 2 of them. A scheduled function, `sailingRecorder`, runs the matching every 15 minutes from 5 AM to 10 PM Pacific, so the log fills in even when nobody has the board open. It skips any run when no sailing is under way, or due to leave or arrive within 15 minutes, such as evenings after the last boat. It adds no 511 requests, because it uses the shared timetable copy. The board and the recorder both write the log, and each save merges with what's stored, in a transaction.
 
+## Monitoring
+
+`node scripts/monitor.js` checks the live board, and is run every hour during service:
+
+- the schedule is today's;
+- Golden Gate's own alerts page matches the board's alerts, and any gate closure an alert describes has a gate notice;
+- boats: no sailing claimed twice, no implausible lateness, no early Golden Gate ETAs, no Spaulding-class boat on a Larkspur sailing, no docked boat left on a sailing long gone;
+- the page loads on a phone-sized screen with no script errors and no text running off the screen.
+
+It needs Playwright for the page check (`--no-browser` skips it), and exits 1 on any error.
+
 ## Editing the page
 
 Edit `public/index.src.html`, then rebuild `public/index.html`, which inlines Leaflet's CSS from `scripts/leaflet.css`:
