@@ -70,7 +70,10 @@ async function main() {
       if (SPAULDING.includes(v.name) && [v.trip, v.next].some((x) => x && x.stops?.includes("Larkspur"))) add("warn", `${tag} (Spaulding class) on a Larkspur sailing`);
       if (v.state === "underway" && v.sog > 8 && !v.trip && (v.operator || "GF") === "GF") add("info", `${tag} under way at ${v.sog} kn on no sailing (repositioning, or a missed match)`);
       if (v.next && v.state === "docked" && now.minutes > v.next.dep + 15) add("warn", `${tag} docked, next ${hm(v.next.dep)} is ${now.minutes - v.next.dep} min past`);
-      if (v.state === "docked" && v.nearest?.km > 0.5) add("warn", `${tag} docked but ${v.nearest.km} km from ${v.nearest.terminal}`);
+      // GG terminals: docked means at the dock. SF Bay Ferry lays boats up at its Alameda Point yard,
+      // ~0.7 km from the Seaplane terminal, and Swiftly reports a boat "at stop" as it comes in.
+      const dockKm = (v.operator || "GF") === "GF" ? 0.5 : 1.5;
+      if (v.state === "docked" && v.nearest?.km > dockKm) add("warn", `${tag} docked but ${v.nearest.km} km from ${v.nearest.terminal}`);
     }
     console.log(`boats: ${vs.map((v) => `${v.name}[${v.operator || "GF"} ${v.state}${v.stale ? " stale" : ""}${v.trip ? ` on ${v.trip.from}>${v.trip.to} ${hm(v.trip.dep)} ${v.trip.arrDelay >= 0 ? "+" : ""}${v.trip.arrDelay}` : ""}${v.next ? ` next ${hm(v.next.dep)}` : ""}]`).join(" ")}`);
   }
