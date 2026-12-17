@@ -446,6 +446,9 @@ function predictionFor(trip, dir) {
     // departure from there; otherwise the rider's leg is under way.
     const se = f.boat.trip?.stopEtas || [];
     const b = se[trip.board ?? 0], a = se[trip.alight ?? se.length - 1];
+    // The boat is past the rider's stop (SF -> Tiburon on a loop that goes on to Angel Island):
+    // this leg is over, so it's no longer "under way"; it shows as sailed.
+    if (a && a.passed && (trip.alight ?? se.length - 1) < se.length - 1) return null;
     const arrDelay = a && !a.passed && a.eta != null ? a.eta - trip.arr : f.arrDelay;
     if (b && !b.passed && (trip.board ?? 0) > 0) {
       const estDep = Math.max(trip.dep, b.eta + 1);
