@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+// Page tests: the built board (public/index.html) against a saved snapshot of the API
+// (tests/fixtures/*.json, taken on 2026-12-17 at the time in meta.json), with the clock frozen
+// at that moment, on a phone-sized screen. Each test is a bug a rider found; keep them fixed.
+//   NODE_PATH=$(npm root -g) node tests/page.test.js     (needs Playwright with Chromium)
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const { chromium } = require("playwright");
+
+const F = path.join(__dirname, "fixtures");
+const fixture = (n) => JSON.parse(fs.readFileSync(path.join(F, `${n}.json`), "utf8"));
+const html = fs.readFileSync(process.env.PAGE || path.join(__dirname, "..", "public", "index.html"), "utf8"); // PAGE: test another build
+const AT = new Date(fixture("meta").at);
+const api = Object.fromEntries(["schedule", "vessels", "alerts", "live", "marine"].map((n) => [n, fixture(n)]));
+
+// Advance the frozen clock in small steps, letting real time pass so network replies arrive.
+async function tick(p, ms) { for (let t = 0; t < ms; t += 250) { await p.clock.runFor(250); await p.waitForTimeout(20); } }
+async function open(b, route, { override = {}, log } = {}) {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  const p = await ctx.newPage();
+  await p.clock.install({ time: AT });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.route("**/*", (r) => {
+    const u = r.request().url(), m = u.match(/\/api\/(\w+)/);
+    if (m) {
+      log && log.push(u);
+      const o = override[m[1]];
+      return r.fulfill({ json: typeof o === "function" ? o(api[m[1]]) : o || api[m[1]] || {} });
+    }
+    if (u.startsWith("http://board.test/")) return r.fulfill({ body: html, contentType: "text/html" });
+    return r.abort(); // map tiles etc.
+  });
+  await p.goto(`http://board.test/?route=${route}`);
+  await tick(p, 2500);
+  return { p, ctx, errors };
+}
+const dirs = (p) => p.$$eval("#dirs button", (bs) => bs.map((x) => x.textContent.trim()));
+async function pickDir(p, startsWith) {
+  await p.evaluate((s) => [...document.querySelectorAll("#dirs button")].find((x) => x.textContent.trim().startsWith(s))?.click(), startsWith);
+  await tick(p, 500);
+  await p.$$eval("details", (ds) => ds.forEach((d) => (d.open = true)));
+}
+const rows = (p) => p.$$eval("[data-trip]", (ls) => ls.map((li) => ({ trip: li.dataset.trip, gate: li.dataset.gate, gone: li.classList.contains("gone"), live: li.classList.contains("live"), text: li.textContent.replace(/\s+/g, " ").trim() })));
+
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+
+test("past sailings name the boat that ran them (Sausalito 8:15 looked like it never sailed)", async (b) => {
+  const { p, ctx } = await open(b, "sausalito");
+  await pickDir(p, "Sausalito");
+  const r = (await rows(p)).find((x) => x.trip === "9524051");
+  assert.ok(r, "8:15 from Sausalito is listed");
+  assert.ok(r.gone && /Sailed · MARIN/.test(r.text), `8:15 row: ${r.text}`);
+  for (const x of await rows(p)) if (x.gone) assert.ok(!/no live data/.test(x.text) || !api.vessels.tripsRun[x.trip], `a sailed row says no live data: ${x.text}`);
+  await ctx.close();
+});
+
+test("a finished leg of a loop isn't still 'under way' (SF -> Tiburon on the 10:55 via Angel Island)", async (b) => {
+  const { p, ctx } = await open(b, "tiburon");
+  await pickDir(p, "San Francisco");
+  assert.ok((await rows(p)).length, "departure rows carry data-trip");
+  const live = (await rows(p)).filter((x) => x.live);
+  assert.ok(!live.some((x) => /Arriving Tiburon/.test(x.text)), `still under way: ${live.map((x) => x.text).join(" | ")}`);
+  await ctx.close();
+});
+
+test("Golden Gate sailings from closed Gate C show Gate B", async (b) => {
+  assert.ok(api.alerts.gateNotices.some((n) => n.closed.includes("C") && n.use === "B"), "fixture has the Gate C notice");
+  const { p, ctx } = await open(b, "larkspur");
+  await pickDir(p, "San Francisco");
+  const fromC = (await rows(p)).filter((x) => x.gate === "C" && !x.gone && !x.live);
+  assert.ok(fromC.length, "some upcoming sailings are timetabled from Gate C");
+  for (const x of fromC) assert.ok(/Gate B[^·]*\((not C|timetable says C)/.test(x.text), `no gate change shown: ${x.text}`);
+  await ctx.close();
+});
+
+test("gate notices don't touch the other operator's gates", async (b) => {
+  const notice = { closed: ["E", "F", "G"], use: "B", operator: "GF", text: "test" };
+  const { p, ctx } = await open(b, "OA", { override: { alerts: (a) => ({ ...a, gateNotices: [notice] }) } });
+  const t = (await p.textContent("#board")) + (await p.textContent("#earlier"));
+  assert.ok(!/\(not [EFG]\)/.test(t), "SF Bay Ferry sailing moved by a Golden Gate notice");
+  await ctx.close();
+});
+
+test("no Golden Gate sailing shows early, and nothing runs off a phone screen", async (b) => {
+  for (const route of ["larkspur", "sausalito", "tiburon"]) {
+    const { p, ctx, errors } = await open(b, route);
+    for (const d of await dirs(p)) {
+      await pickDir(p, d.split(" →")[0]);
+      for (const x of await rows(p)) assert.ok(!/\b\d+ min early\b/.test(x.text), `${route}: early: ${x.text}`);
+      const off = await p.evaluate(() => [...document.querySelectorAll("main *")].filter((e) => !e.closest("#routes") && e.children.length === 0 && e.textContent.trim() && e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((e) => e.textContent.trim().slice(0, 60)));
+      assert.deepEqual(off, [], `${route} ${d}: text off screen`);
+    }
+    assert.deepEqual(errors, [], `${route}: script errors`);
+    await ctx.close();
+  }
+});
+
+test("a schedule from yesterday is fetched again at once (the board kept showing yesterday's sailings)", async (b) => {
+  const log = [];
+  let n = 0;
+  const { p, ctx } = await open(b, "larkspur", { log, override: { schedule: (s) => (++n === 1 ? { ...s, serviceDate: "20261216" } : s) } });
+  await tick(p, 4000);
+  const fetches = log.filter((u) => u.includes("/api/schedule"));
+  assert.ok(fetches.length >= 2 && fetches.slice(1).every((u) => u.includes("?t=")), `schedule fetches: ${fetches.join(", ")}`);
+  await ctx.close();
+});
+
+test("'Report a problem' emails hello@happypath.io with what the board showed", async (b) => {
+  const { p, ctx } = await open(b, "sausalito");
+  await p.evaluate(() => window.addEventListener("click", (e) => { const a = e.target.closest("a.reportlink"); if (a) { e.preventDefault(); window.__href = a.href; } }));
+  await p.click(".report a.reportlink");
+  const u = new URL(await p.evaluate(() => window.__href));
+  assert.equal(u.protocol, "mailto:");
+  assert.equal(u.pathname, "hello@happypath.io");
+  assert.match(u.searchParams.get("subject"), /Sausalito/);
+  assert.match(u.searchParams.get("body"), /Departures:[\s\S]*MARIN/);
+  await ctx.close();
+});
+
+(async () => {
+  const b = await chromium.launch();
+  let failed = 0;
+  for (const t of tests) {
+    try { await t.fn(b); console.log(`ok   ${t.name}`); }
+    catch (err) { failed++; console.log(`FAIL ${t.name}\n     ${String(err.message).split("\n").join("\n     ")}`); }
+  }
+  await b.close();
+  console.log(failed ? `${failed} of ${tests.length} page tests failed` : `all ${tests.length} page tests passed`);
+  process.exitCode = failed ? 1 : 0;
+})();

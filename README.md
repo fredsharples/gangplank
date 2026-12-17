@@ -99,6 +99,17 @@ A changed gate is shown in orange, with the timetable's gate next to it.
 
 Each match is logged in Firestore, one document per service day: `sailings/{YYYYMMDD}` holds `runs` (trip → boat) and `blocks` (boat → block). Today's log is reloaded after a restart or deploy. The last 20 days of the same kind (weekdays, Saturdays or Sundays) give the boat that usually runs each sailing: the boat that ran it on at least half of those days, and on at least 2 of them. A scheduled function, `sailingRecorder`, runs the matching every 15 minutes from 5 AM to 10 PM Pacific, so the log fills in even when nobody has the board open. It skips any run when no sailing is under way, or due to leave or arrive within 15 minutes, such as evenings after the last boat. It adds no 511 requests, because it uses the shared timetable copy. The board and the recorder both write the log, and each save merges with what's stored, in a transaction.
 
+## Page tests
+
+`tests/page.test.js` loads the built board in a real browser at phone size, against a saved snapshot of the API (`tests/fixtures/`, taken 17 December 2026), with the clock frozen at that moment. Each test is a bug a rider found: past sailings name the boat that ran them; a finished leg of a loop isn't left "under way"; sailings from a closed gate show the replacement; gate notices don't touch the other operator's gates; no Golden Gate sailing shows early; nothing runs off a phone screen; a schedule from yesterday is fetched again; "Report a problem" fills in an email to hello@happypath.io. They run on every push, before a deploy:
+
+```
+NODE_PATH=$(npm root -g) node tests/page.test.js     # needs Playwright with Chromium
+PAGE=/path/to/other/index.html node tests/page.test.js   # test another build
+```
+
+To catch a new kind of bug, add a test. If the snapshot doesn't show the bug, take a new one from the live `/api/*` endpoints, and update `meta.json` and any trip ids the tests name.
+
 ## Monitoring
 
 `node scripts/monitor.js` checks the live board, and is run every hour during service:

@@ -31,7 +31,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--text);ov
 a{color:inherit}
 button,select{font:inherit;color:inherit}
 .num{font-family:var(--text);font-variant-numeric:tabular-nums lining-nums;white-space:nowrap}
-.num .sub{white-space:normal;overflow-wrap:anywhere} /* gate and retiming notes under a time wrap */
+.num .sub{white-space:normal;overflow-wrap:anywhere}
+.report{margin:14px 0 0;font-size:14px;text-align:center}.report a{color:var(--mute)} /* gate and retiming notes under a time wrap */
 header{position:sticky;top:0;z-index:1000;background:var(--band);color:var(--band-ink);border-bottom:4px double var(--brass);padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left))}
 .hrow{display:flex;align-items:center;gap:10px;justify-content:space-between}
 h1{margin:0;font:italic 700 17px/1.1 var(--head);color:var(--brass);letter-spacing:.02em}
@@ -136,7 +137,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <div id="demo" class="demo" hidden>Showing sample data, not live service. The live feeds load once this page is deployed with its Firebase backend.</div>
 <nav class="chips" id="chips" aria-label="Status"></nav>
 <main>
-  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div></section>
+  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p></section>
   <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of ferry positions"></div><ul class="vlist" id="vlist"></ul></section>
   <section id="alerts" class="wide"><h2><span><span id="aop">Golden Gate Ferry</span> alerts</span> <small id="aage"></small></h2><div id="alist"></div></section>
   <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
@@ -144,7 +145,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <footer>
   Schedule, predictions and alerts: 511 SF Bay. More Golden Gate alerts: <a href="https://www.goldengate.org/service-alerts/">goldengate.org</a>. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
   Not affiliated with Golden Gate Ferry or San Francisco Bay Ferry. Check the official <a href="https://www.goldengate.org/ferry/schedules-maps/">Golden Gate</a> or <a href="https://sfbayferry.com/">SF Bay Ferry</a> schedule before you travel.
-  <div class="byline"><a class="hp" href="https://happypath.world"><img src="/happy-path-logo.png" alt="" width="48" height="48" loading="lazy">By Happy Path</a><span aria-hidden="true">·</span><a href="mailto:hello@happypath.world">Help</a></div>
+  <div class="byline"><a class="hp" href="https://happypath.world"><img src="/happy-path-logo.png" alt="" width="48" height="48" loading="lazy">By Happy Path</a><span aria-hidden="true">·</span><a href="mailto:hello@happypath.world">Help</a><span aria-hidden="true">·</span><a class="reportlink" href="mailto:hello@happypath.io">Report a problem</a></div>
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
@@ -814,6 +815,27 @@ function render() {
 $("routes").addEventListener("click", (e) => { const b = e.target.closest("button[data-route]"); if (!b) return; state.route = b.dataset.route; store.set("route", state.route); state.dir = null; state.day = null; render(); });
 $("dirs").addEventListener("click", (e) => { const b = e.target.closest("button[data-from]"); if (!b) return; state.dir = b.dataset.from; store.set("dir", state.dir); render(); });
 $("refresh").addEventListener("click", () => { retryN = 0; load(undefined, { fresh: true }); });
+// "Report a problem": an email to Happy Path with what the board showed at that moment, filled in
+// from the page (route, direction, time, the next boat and the boats on the water) for the rider to
+// add what looked wrong. Their mail app sends it; nothing goes through our server.
+const REPORT_TO = "hello@happypath.io";
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a.reportlink");
+  if (!a) return;
+  const route = currentRoute(), dir = route?.directions.find((d) => dirKey(d) === state.dir);
+  const txt = (id, n) => ($(id)?.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim().slice(0, n);
+  const body = [
+    "What looked wrong (and what you expected to see):", "", "",
+    "---- What the board showed ----",
+    `Time: ${new Date().toLocaleString("en-US", { timeZone: TZ })} Pacific`,
+    `Route: ${route ? routeName(route) : "-"}${dir ? ` · ${short(dir.from)} → ${short(dir.to)}` : ""} · ${state.showingTomorrow ? "tomorrow" : "today"} (${state.schedule?.serviceDate || "?"})`,
+    `Page: ${location.href}`,
+    `Data loaded: ${state.loadedAt || "-"}${state.demo ? " (sample data)" : ""}`,
+    "", "Departures:", txt("board", 700),
+    "", "Boats:", txt("vlist", 400),
+  ].join("\n");
+  a.href = `mailto:${REPORT_TO}?subject=${encodeURIComponent(`Gangplank: problem on ${route ? routeName(route) : "the board"}`)}&body=${encodeURIComponent(body)}`;
+});
 $("daytog").addEventListener("click", (e) => { const b = e.target.closest("button[data-day]"); if (!b) return; state.day = b.dataset.day; renderBoard(); renderChips(); renderMarine(); drawGate(); });
 document.addEventListener("click", (e) => {
   const a = e.target.closest(".boatlink"); if (!a) return;
