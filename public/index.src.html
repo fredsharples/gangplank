@@ -491,7 +491,13 @@ function renderBoard() {
   // Question 2: when will it actually go?
   const expected = (r) => {
     const { t, p, eff } = r;
-    if (!p) return `<span class="mute">${t.dep < nowMin() ? `Due ${fmtMin(t.dep)} ${ampm(t.dep)} · no live data; it may have left` : "Scheduled · no live data yet"}</span>`;
+    if (!p) {
+      // A sailing already gone: the boat seen running it, from the server's record of today's runs
+      // (it was shown as "no live data; it may have left" even when MARIN was seen sailing it).
+      const ran = state.vessels?.tripsRun?.[t.tripId];
+      if (r.gone) return ran ? `<span class="ontime">Sailed · ${esc(ran)}</span>` : `<span class="mute">Departed · no live data</span>`;
+      return `<span class="mute">${t.dep < nowMin() ? `Due ${fmtMin(t.dep)} ${ampm(t.dep)} · no live data; it may have left` : "Scheduled · no live data yet"}</span>`;
+    }
     if (p.underway && p.boat?.trip?.assumed) return `<span class="mute">Probably under way · due ${short(t.stops.at(-1))} ~${fmtMin(t.arr)} ${ampm(t.arr)} if on time</span>`;
     if (p.underway) return `<span class="${p.arrDelay >= 2 ? "late" : "ontime"}">${estMark(p, `Arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)} · ${lateTxt(p.arrDelay)}`)}</span>`;
     if (Math.abs(p.delay) < 2) return `<span class="ontime">${estMark(p, `${p.est ? "Expected " : ""}on time`)}</span>`;

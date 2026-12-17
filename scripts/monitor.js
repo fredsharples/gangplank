@@ -75,6 +75,17 @@ async function main() {
     console.log(`boats: ${vs.map((v) => `${v.name}[${v.operator || "GF"} ${v.state}${v.stale ? " stale" : ""}${v.trip ? ` on ${v.trip.from}>${v.trip.to} ${hm(v.trip.dep)} ${v.trip.arrDelay >= 0 ? "+" : ""}${v.trip.arrDelay}` : ""}${v.next ? ` next ${hm(v.next.dep)}` : ""}]`).join(" ")}`);
   }
   if (live && !Array.isArray(live.predictions)) add("warn", "/api/live returned no predictions list");
+  // Golden Gate sailings already arrived with no boat on record: an AIS gap or a missed match
+  // (the page then shows them as "Departed · no live data").
+  if (sched && vessels) {
+    const ran = vessels.tripsRun || {}, seen = new Set(), missed = [];
+    for (const r of sched.routes.filter((x) => x.operator === "GF")) for (const d of r.directions) for (const t of d.trips) {
+      if (seen.has(t.tripId)) continue;
+      seen.add(t.tripId);
+      if (t.arr < now.minutes - 10 && t.dep > 5 * 60 && !ran[t.tripId]) missed.push(`${r.id} ${d.from.split(" ")[0]} ${hm(t.dep)}`);
+    }
+    if (missed.length) add(missed.length > 4 ? "warn" : "info", `${missed.length} GG sailings today with no boat on record: ${missed.join(", ")}`);
+  }
 
   // --- the page itself, on a phone ---
   if (!process.argv.includes("--no-browser")) {
