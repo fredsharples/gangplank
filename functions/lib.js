@@ -95,7 +95,19 @@ function loadGtfsZip(buf) {
 
 // 511's GF stop names carry gate and service notes: "San Francisco-Gate B",
 // "Tiburon-No Service to Angel Island". Strip them to the terminal name.
-const terminalName = (n) => String(n).replace(/\s*[-,]\s*(Gate\s+\w+|No Service\b.*)$/i, "").trim();
+// SF Bay Ferry's are long: "San Francisco Ferry Building Gate E", "Main Street Alameda Ferry
+// Terminal", "Oakland Jack London Square Water Shuttle Dock". Both operators' SF stops come out as
+// "San Francisco".
+const TERMINAL_NAMES = {
+  "Main Street Alameda": "Alameda Main St", "Alameda Seaplane Lagoon": "Alameda Seaplane",
+  "Oakland Jack London Square": "Jack London Square", "Alameda Bohol Circle Immigrant Park": "Alameda Bohol Circle",
+  "San Francisco Pier 41": "Pier 41",
+};
+const terminalName = (n) => {
+  const t = String(n).replace(/\s*[-,]\s*(Gate\s+\w+|No Service\b.*)$/i, "")
+    .replace(/\s+Ferry Building(\s+Gate\s+\w+)?$/i, "").replace(/\s+(Ferry Terminal|Water Shuttle Dock|Ferry Dock|Dock)$/i, "").trim();
+  return TERMINAL_NAMES[t] || t;
+};
 
 function activeServices(g, ymd, weekday) {
   const on = new Set();
@@ -108,6 +120,22 @@ function activeServices(g, ymd, weekday) {
     if (d.exception_type === "2") on.delete(d.service_id);
   }
   return on;
+}
+
+// An operator's feed can lapse: its calendars end before it publishes the next one, and then no day
+// has service. Until the new feed arrives the board carries the last published week forward (the
+// same weekday's regular pattern, without that week's holiday exceptions) and says so.
+// -> { services, carried: the feed's last day } or null. Not on Christmas or New Year's Day, when
+// neither operator sails, and not for longer than CARRY_MAX_DAYS.
+const CARRY_MAX_DAYS = 28;
+const ymdAdd = (ymd, n) => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8) + n)).toISOString().slice(0, 10).replace(/-/g, "");
+function carriedServices(g, ymd, weekday) {
+  const last = g.calendar.map((c) => c.end_date).sort().at(-1);
+  if (!last || ymd <= last || ymd > ymdAdd(last, CARRY_MAX_DAYS) || /(1225|0101)$/.test(ymd)) return null;
+  let d = ymd;
+  while (d > last) d = ymdAdd(d, -7);
+  const services = new Set(g.calendar.filter((c) => c[weekday] === "1" && c.start_date <= d && d <= c.end_date).map((c) => c.service_id));
+  return services.size ? { services, carried: last } : null;
 }
 
 // Each GTFS shape as a light [lat, lon] path for the page's map: points at least ~150 m apart.
@@ -139,6 +167,7 @@ function gateStops(g) {
     const m = /\bGate\s+(\w+)/i.exec(s.stop_name || "");
     const lat = Number(s.stop_lat), lon = Number(s.stop_lon);
     if (!m || !Number.isFinite(lat) || !Number.isFinite(lon) || (!lat && !lon)) continue;
+    if (/^Gate\b/i.test(s.stop_name)) continue; // SF Bay Ferry's "Gate EF" etc. are walkway entrances
     const terminal = terminalName(s.stop_name), gate = m[1].toUpperCase();
     seen.set(`${terminal}|${gate}`, { terminal, gate, lat, lon });
   }
@@ -158,19 +187,26 @@ function parseEmptyHops(s) {
 }
 
 // opts.emptyHops: see parseEmptyHops. No sailing is offered across one of those stretches.
+const SHORT_HOP_MIN = 15;
+const THROUGH_MAX_MIN = 10;
 function buildSchedule(g, now = new Date(), opts = {}) {
   const emptyHops = opts.emptyHops || [];
   const emptyHop = (a, b) => emptyHops.some(([x, y]) => x === a && y === b);
   const { ymd, weekday } = pacificNow(now);
-  const services = activeServices(g, ymd, weekday);
+  let services = activeServices(g, ymd, weekday);
+  const carry = services.size ? null : carriedServices(g, ymd, weekday);
+  if (carry) services = carry.services;
   const stopName = Object.fromEntries(g.stops.map((s) => [s.stop_id, s.stop_name]));
   const byTrip = new Map();
   for (const st of g.stopTimes) {
     if (!byTrip.has(st.trip_id)) byTrip.set(st.trip_id, []);
     byTrip.get(st.trip_id).push(st);
   }
+  const agency = (g.agency || [])[0] || {};
   const routes = g.routes.map((r) => ({
     id: r.route_id,
+    operator: r.agency_id || agency.agency_id || null,
+    operatorName: agency.agency_name || null,
     name: r.route_long_name || r.route_short_name || r.route_id,
     short: r.route_short_name || "",
     color: r.route_color ? `#${r.route_color}` : null,
@@ -179,6 +215,7 @@ function buildSchedule(g, now = new Date(), opts = {}) {
   const routeById = Object.fromEntries(routes.map((r) => [r.id, r]));
   const gateOf = (stopId) => { const m = /\bGate\s+(\w+)/i.exec(stopName[stopId] || ""); return m ? m[1] : null; };
   const multi = []; // trips calling at 3+ terminals; folded into the routes they serve below
+  const inBlock = {}; // opts.through: every trip by block, to find the ones riders stay aboard across
 
   for (const t of g.trips) {
     if (!services.has(t.service_id)) continue;
@@ -193,7 +230,8 @@ function buildSchedule(g, now = new Date(), opts = {}) {
       shape: t.shape_id || null,
       bikes: t.bikes_allowed === "1" ? true : t.bikes_allowed === "2" ? false : null,
     };
-    if (sts.length > 2) { multi.push({ sts, names, times, base }); continue; }
+    if (opts.through && base.block) (inBlock[base.block] ||= []).push({ sts, names, times, base });
+    if (sts.length > 2) { multi.push({ sts, names, times, base, routeId: t.route_id }); continue; }
     const first = sts[0], last = sts[sts.length - 1];
     // No pickup at the start or no drop-off at the end: a boat repositioning, not a sailing.
     if (!pickup(first) || !dropOff(last) || emptyHop(names[0], names[1])) continue;
@@ -202,8 +240,11 @@ function buildSchedule(g, now = new Date(), opts = {}) {
     const to = terminalName(stopName[last.stop_id] || last.stop_id);
     // Group by GTFS direction_id: GF departs SF from several gates (separate stop_ids), which
     // would otherwise split one direction into "Gate B → X" and "Gate C → X".
-    const key = t.direction_id !== undefined && t.direction_id !== "" ? `dir${t.direction_id}` : `${from} → ${to}`;
-    const d = (route.directions[key] ||= { trips: [], _from: {}, _to: {} });
+    // Trips of one direction_id that link different terminals (SF Bay Ferry: SF -> Oakland and
+    // SF -> Alameda Main St are both "direction 0") are separate directions; see below.
+    const dirId = t.direction_id !== undefined && t.direction_id !== "" ? `dir${t.direction_id}` : null;
+    const key = `${dirId || ""}|${from} → ${to}`;
+    const d = (route.directions[key] ||= { dirId, trips: [], _from: {}, _to: {} });
     d._from[`${from}\n${first.stop_id}`] = (d._from[`${from}\n${first.stop_id}`] || 0) + 1;
     d._to[`${to}\n${last.stop_id}`] = (d._to[`${to}\n${last.stop_id}`] || 0) + 1;
     const gate = /\bGate\s+(\w+)/i.exec(rawFrom);
@@ -223,6 +264,14 @@ function buildSchedule(g, now = new Date(), opts = {}) {
   // Label each direction by its most common origin/destination terminal.
   const mode = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0].split("\n");
   for (const r of routes) {
+    // The busiest terminal pair of each direction_id keeps the id "dir0"/"dir1"; any other pair is
+    // named by its terminals.
+    const built = Object.values(r.directions).sort((a, b) => b.trips.length - a.trips.length);
+    r.directions = {};
+    for (const d of built) {
+      const [f0] = mode(d._from), [t0] = mode(d._to);
+      r.directions[d.dirId && !r.directions[d.dirId] ? d.dirId : `${f0} → ${t0}`] = d;
+    }
     for (const [k, d] of Object.entries(r.directions)) {
       const [from, fromStop] = mode(d._from);
       const [to, toStop] = mode(d._to);
@@ -240,15 +289,18 @@ function buildSchedule(g, now = new Date(), opts = {}) {
   // 7:50 -> Tiburon 8:05 is both a Sausalito boat and a Tiburon boat. A route left with no trips of
   // its own then drops out.
   const routeForPair = {};
+  const ownRoutes = new Set(routes.filter((r) => Object.keys(r.directions).length).map((r) => r.id));
   for (const r of routes) for (const d of Object.values(r.directions)) if (d.from !== d.to) routeForPair[[d.from, d.to].sort().join("|")] ||= r;
-  for (const { sts, names, times, base } of multi) {
+  for (const { sts, names, times, base, routeId } of multi) {
     const empty = names.slice(1).map((n, k) => emptyHop(names[k], n)); // empty[k]: the hop k -> k+1
     const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)),
       on: sts.map(pickup), off: sts.map(dropOff), empty };
     const ride = (i, j) => full.on[i] && full.off[j] && !empty.slice(i, j).some(Boolean);
     for (let i = 0; i < names.length - 1; i++) for (let j = i + 1; j < names.length; j++) {
       if (!ride(i, j)) continue; // can't board at i, get off at j, or ride the stretch between
-      const r = names[i] !== names[j] && routeForPair[[names[i], names[j]].sort().join("|")];
+      // No route links the two: the trip's own route, if it is one riders know (it has sailings
+      // of its own, e.g. Oakland & Alameda's Alameda Main St -> Oakland -> SF; not "Triangle").
+      const r = names[i] !== names[j] && (routeForPair[[names[i], names[j]].sort().join("|")] || (ownRoutes.has(routeId) ? routeById[routeId] : null));
       if (!r) continue;
       let d = Object.values(r.directions).find((x) => x.from === names[i] && x.to === names[j]);
       if (!d) {
@@ -259,18 +311,72 @@ function buildSchedule(g, now = new Date(), opts = {}) {
         dep: times[i][1], arr: times[j][0], stops: names.slice(i, j + 1), continues: names.slice(j + 1).filter((_, k) => ride(i, j + 1 + k)), board: i, alight: j, full });
     }
   }
+  // opts.through: a boat that ends one trip and starts the next from the same dock within
+  // THROUGH_MAX_MIN carries its riders on, e.g. SF Bay Ferry's weekend loop SF -> Alameda Main St,
+  // then Alameda Main St -> Oakland -> SF, is how you sail SF -> Oakland. Offered only on a route
+  // that already links the two terminals. The leg keeps the first trip's id (where you board) and
+  // names the second in "through".
+  for (const b of Object.values(inBlock)) {
+    b.sort((x, y) => x.times[0][1] - y.times[0][1]);
+    for (let k = 0; k + 1 < b.length; k++) {
+      const A = b[k], B = b[k + 1], nA = A.names.length;
+      const wait = B.times[0][1] - A.times[nA - 1][0];
+      if (A.names[nA - 1] !== B.names[0] || wait < 0 || wait > THROUGH_MAX_MIN) continue;
+      for (let i = 0; i < nA - 1; i++) for (let j = 1; j < B.names.length; j++) {
+        const from = A.names[i], to = B.names[j];
+        if (from === to || A.names.includes(to) || B.names.slice(0, j).includes(from) || !pickup(A.sts[i]) || !dropOff(B.sts[j])) continue;
+        const r = routeForPair[[from, to].sort().join("|")];
+        if (!r) continue;
+        let d = Object.values(r.directions).find((x) => x.from === from && x.to === to);
+        if (!d) {
+          const id = `${from} → ${to}`;
+          d = r.directions[id] = { id, from, to, fromStop: A.sts[i].stop_id, toStop: B.sts[j].stop_id, path: null, trips: [] };
+        }
+        d.trips.push({ ...A.base, through: B.base.tripId, headsign: to, fromStop: A.sts[i].stop_id, gate: gateOf(A.sts[i].stop_id), toStop: B.sts[j].stop_id, arrGate: gateOf(B.sts[j].stop_id),
+          dep: A.times[i][1], arr: B.times[j][0], stops: [...A.names.slice(i), ...B.names.slice(1, j + 1)], board: i, alight: nA - 1 });
+      }
+    }
+  }
   for (const r of routes) for (const d of Object.values(r.directions)) d.trips.sort((a, b) => a.dep - b.dep);
+  // A route with real crossings doesn't list its short hops between neighbouring docks (Mare Island
+  // -> Vallejo, Alameda Main St -> Oakland) as directions of their own.
+  const typical = (d) => { const m = d.trips.map((t) => t.arr - t.dep).sort((a, b) => a - b); return m[Math.floor(m.length / 2)] ?? 0; };
+  for (const r of routes) {
+    const ds = Object.entries(r.directions);
+    if (ds.some(([, d]) => typical(d) >= SHORT_HOP_MIN)) for (const [k, d] of ds) if (typical(d) < SHORT_HOP_MIN) delete r.directions[k];
+  }
+  // Where each terminal in use is, for the page's map.
+  const terminals = {};
+  const used = new Set(routes.flatMap((r) => Object.values(r.directions).flatMap((d) => d.trips.flatMap((t) => t.stops))));
+  for (const s of g.stops) {
+    const n = terminalName(s.stop_name), lat = Number(s.stop_lat), lon = Number(s.stop_lon);
+    if (used.has(n) && !terminals[n] && Number.isFinite(lat) && Number.isFinite(lon) && (lat || lon)) terminals[n] = [lat, lon];
+  }
   return {
     serviceDate: ymd,
+    terminals,
     gates: gateStops(g),
     routes: routes
       .filter((r) => Object.keys(r.directions).length)
-      .map((r) => ({ ...r, directions: Object.values(r.directions) })),
+      .map((r) => ({ ...r, ...(carry ? { carried: carry.carried } : {}), directions: Object.values(r.directions) })),
   };
+}
+
+// Several operators' schedules (each from buildSchedule, with its "tomorrow") as one board.
+function combineSchedules(list) {
+  const ok = list.filter(Boolean);
+  const join = (ss) => ({
+    serviceDate: ss[0]?.serviceDate,
+    terminals: Object.assign({}, ...ss.map((s) => s.terminals).reverse()), // the first operator's spot for a shared terminal
+    gates: ss.flatMap((s) => s.gates || []),
+    routes: ss.flatMap((s) => s.routes),
+  });
+  return { ...join(ok), tomorrow: join(ok.map((s) => s.tomorrow).filter(Boolean)) };
 }
 
 // ---------- 511 real-time ----------
 
+const num = (x) => { const n = Number(x); return x != null && x !== "" && Number.isFinite(n) ? n : null; };
 // StopMonitoring (SIRI JSON) -> { tripId: { stopId: {aimed, expected} } } plus a flat list.
 function parseStopMonitoring(json) {
   const sd = pick(json, "ServiceDelivery") || json;
@@ -288,6 +394,12 @@ function parseStopMonitoring(json) {
         stopName: String(pick(call, "StopPointName") || ""),
         destination: String(pick(j, "DestinationName") || ""),
         vehicle: String(pick(j, "VehicleRef") || ""),
+        operator: String(pick(j, "OperatorRef") || ""),
+        lat: num(pick(pick(j, "VehicleLocation") || {}, "Latitude")), lon: num(pick(pick(j, "VehicleLocation") || {}, "Longitude")),
+        atStop: String(pick(call, "VehicleAtStop") || "") === "true",
+        recordedAt: pick(v, "RecordedAtTime") || null,
+        aimedArr: pick(call, "AimedArrivalTime") || null,
+        expectedArr: pick(call, "ExpectedArrivalTime") || null,
         aimedDep: pick(call, "AimedDepartureTime") || pick(call, "AimedArrivalTime") || null,
         expectedDep: pick(call, "ExpectedDepartureTime") || pick(call, "ExpectedArrivalTime") || null,
       });
@@ -314,8 +426,8 @@ function parseServiceAlerts(json, now = Date.now()) {
       }));
       return {
         id: String(pick(e, "Id") || ""),
-        header: translated(pick(a, "HeaderText")).trim(),
-        description: translated(pick(a, "DescriptionText")).trim(),
+        header: tidyText(translated(pick(a, "HeaderText"))),
+        description: tidyText(translated(pick(a, "DescriptionText"))),
         url: translated(pick(a, "Url")).trim() || null,
         effect: pick(a, "Effect") || null,
         periods, informed,
@@ -380,7 +492,7 @@ function parseNwsAlerts(geojson) {
     return {
       id: p.id, event: p.event, severity: p.severity, headline: p.headline,
       description: p.description, instruction: p.instruction,
-      areas: p.areaDesc, onset: p.onset || p.effective, ends: p.ends || p.expires,
+      areas: p.areaDesc, zones: arr(p.geocode && p.geocode.UGC), onset: p.onset || p.effective, ends: p.ends || p.expires,
       smallCraft: /small craft/i.test(p.event || ""),
     };
   });
@@ -473,18 +585,86 @@ function applyAisMessage(state, msg, extra = []) {
   return true;
 }
 
+// SF Bay Ferry's boats also broadcast AIS. 511 still says which boat is on which sailing; AIS only
+// gives a fresher position for a boat 511 has already named (see siriVessels). The listener learns
+// further names from 511's reports, so this list is just a start.
+const SB_FLEET = ["ARGO", "BAY BREEZE", "CARINA", "CETUS", "DELPHINUS", "DORADO", "GEMINI", "HYDRUS", "INTINTOLI", "KARL", "LYRA", "MARE ISLAND",
+  "PERALTA", "PISCES", "PYXIS", "SCORPIO", "TAURUS", "VELA", "WOODSTOCK", "ZALOPHUS"];
+// The whole Bay its routes cover: South San Francisco up to Vallejo. (Golden Gate's stay in BAY_BOX.)
+const AIS_BOX = [[37.60, -122.55], [38.15, -122.20]];
+// Folds one AISstream message into state = { known: {mmsi: name}, fixes: {mmsi: fix} } for boats
+// whose name is in `names` (normName'd). Returns true when a fix was recorded.
+function applyFleetAisMessage(state, msg, names = SB_FLEET) {
+  const meta = msg && msg.MetaData;
+  const stat = msg && msg.Message && msg.Message.ShipStaticData;
+  if (meta && stat) {
+    const name = normName(stat.Name || meta.ShipName);
+    if (names.includes(name)) state.known[String(meta.MMSI)] = name;
+    return false;
+  }
+  const v = parseAisMessage(msg);
+  if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) return false;
+  if (v.name && names.includes(v.name)) state.known[v.mmsi] = v.name;
+  if (!(v.mmsi in state.known)) return false;
+  v.name ||= state.known[v.mmsi];
+  state.fixes[v.mmsi] = v;
+  return true;
+}
+// The AIS fix to show for a boat 511 reported at (lat, lon) at `time`: same name, newer, still live,
+// and no farther from 511's position than the boat could have sailed since (another vessel can
+// share a name like LYRA). Null when 511's own position should stand.
+const AT_STOP_KM = 0.8;
+const AIS_SLACK_KM = 2, AIS_KM_PER_MIN = 1.3; // ~42 kn
+function aisFixFor(name, lat, lon, time, fixes, now = new Date()) {
+  const want = normName(name), t0 = Date.parse(time), at = toXY(lat, lon);
+  let best = null;
+  for (const f of fixes || []) {
+    const t = Date.parse(f.time);
+    if (normName(f.name) !== want || !(t > t0) || now - t > LIVE_MAX_AGE_MIN * 60000) continue;
+    const q = toXY(f.lat, f.lon);
+    if (Math.hypot(q[0] - at[0], q[1] - at[1]) > AIS_SLACK_KM + AIS_KM_PER_MIN * (t - t0) / 60000) continue;
+    if (!best || t > Date.parse(best.time)) best = f;
+  }
+  return best;
+}
+
 // ---------- Golden Gate rider alerts: ferry sailings replaced by buses ----------
 // 511 doesn't say which sailings become buses. Golden Gate's Service Alerts page
 // (goldengate.org/service-alerts/) links rider alerts it emails out through GovDelivery, and a
 // bus-replacement one lists every sailing as "5:45 AM via bus" or "6:30 AM via ferry" under route
 // headings like "Larkspur - San Francisco". We only act on sailings a bulletin names as a bus.
-const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const ENTITIES = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ensp: " ", emsp: " ", thinsp: " ",
+  ndash: "\u2013", mdash: "\u2014", minus: "-", hyphen: "-", lsquo: "\u2018", rsquo: "\u2019", sbquo: ",",
+  ldquo: "\u201c", rdquo: "\u201d", hellip: "...", bull: "\u2022", middot: "\u00b7", rarr: "\u2192", larr: "\u2190",
+  deg: "\u00b0", frac12: "\u00bd", frac14: "\u00bc", frac34: "\u00be", times: "x", copy: "(c)", reg: "", trade: "",
+  shy: "", zwnj: "", zwj: "", lrm: "", rlm: "",
+};
+// HTML entities -> characters. Twice, since some text arrives double-encoded ("&amp;ndash;"). An
+// entity we don't know is dropped rather than shown as "&thing;".
+function decodeEntities(str) {
+  const once = (x) => x.replace(/&(#x?[0-9a-f]+|[a-z][a-z0-9]*);/gi, (m, e) => {
+    if (e[0] !== "#") return ENTITIES[e] ?? ENTITIES[e.toLowerCase()] ?? " ";
+    const n = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1);
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : " ";
+  });
+  return once(once(String(str ?? "")));
+}
+// Alert text as the board shows it: entities decoded, invisible and broken characters removed, and
+// a dash jammed between two words ("SAUS\u2013SF") written as the plain hyphen used elsewhere ("SF-SAUS").
+function tidyText(str) {
+  return decodeEntities(str)
+    .replace(/[\u00ad\u200b-\u200f\u2028\u2029\u2060\ufeff\ufffd]/g, "")
+    .replace(/\u00a0/g, " ")
+    .replace(/(?<=[A-Za-z0-9])[\u2010-\u2015\u2212](?=[A-Za-z0-9])/g, "-")
+    .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+}
 function htmlLines(html) {
   return String(html || "")
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d|td|span|strong|b|a)>/gi, "\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITIES[e.toLowerCase()] ?? m)
+    .split("\n").map(decodeEntities).join("\n")
     .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 // Ferry alerts on goldengate.org's Service Alerts page, under "Ferry Alerts By Route": a section per
@@ -513,8 +693,8 @@ function parseGgFerryAlerts(html, routes = []) {
       const header = bold ? text(bold[1]) : paras[0] || "";
       // "MORE INFO HERE >" is just the link, which the board shows as "More information".
       const description = paras.filter((p) => p !== header).join("\n").replace(/\s*(MORE INFO\s*)?HERE\s*>\s*$/i, "").replace(/^MORE INFO$/i, "").trim();
-      const href = (body.match(/href="([^"]+)"/) || [])[1] || null;
-      const a = byId.get(id) || { id: `gg-${id}`, header, description, url: href, effect: null, periods: [], informed: null, source: "goldengate.org" };
+      const href = decodeEntities((body.match(/href="([^"]+)"/) || [])[1] || "") || null;
+      const a = byId.get(id) || { id: `gg-${id}`, header: tidyText(header), description: tidyText(description), url: href, effect: null, periods: [], informed: null, source: "goldengate.org" };
       // General = every route (no informed entities); otherwise the routes of every section it's in.
       a.informed = general || a.informed?.length === 0 ? [] : [...(a.informed || []), ...ids.map((route) => ({ agency: null, route, stop: null }))];
       byId.set(id, a);
@@ -546,8 +726,17 @@ function parseBusBulletin(html, terminals = []) {
   for (const l of lines) {
     const head = l.match(/^([A-Za-z][A-Za-z .']*?)\s+[-\u2013\u2014]\s+([A-Za-z][A-Za-z .']*?)$/);
     if (head) { route = { from: head[1].trim(), to: head[2].trim() }; continue; }
-    const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(?:via|by)\s+(bus|ferry)\b/i);
-    if (t && route) sailings.push({ ...route, dep: (+t[1] % 12 + (t[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +t[2], mode: t[4].toLowerCase() });
+    // "5:45 AM via bus", "6:30 AM ferry", "5:15 PM CANCELLED", "12:10 PM added ferry service",
+    // "8:00 AM ferry, departing 8:15, arriving at 9:10 AM".
+    const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(.+)$/i);
+    if (!t || !route) continue;
+    const dep = (+t[1] % 12 + (t[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +t[2], rest = t[4];
+    const mode = /cancel/i.test(rest) ? "cancelled" : /^added\b/i.test(rest) ? "added" : (rest.match(/^(?:(?:via|by)\s+)?(bus|ferry)\b/i) || [])[1]?.toLowerCase();
+    if (!mode) continue;
+    // A stated time after the listed one, within 12 hours of it ("departing 8:15" has no AM/PM).
+    const later = (re) => { const m = rest.match(re); if (!m) return null; const x = (+m[1] % 12) * 60 + +m[2]; return [x, x + 720].find((v) => v >= dep) ?? null; };
+    const leaves = later(/depart(?:ing|s)?\s+(?:at\s+)?(\d{1,2}):(\d{2})/i), arr = later(/arriv(?:ing|es)?\s+(?:in\s+[A-Za-z .]+?\s+)?(?:at\s+)?(\d{1,2}):(\d{2})/i);
+    sailings.push({ ...route, dep, mode, ...(leaves != null ? { leaves } : {}), ...(arr != null ? { arr } : {}) });
   }
   const pickups = [];
   for (const l of lines) {
@@ -559,25 +748,55 @@ function parseBusBulletin(html, terminals = []) {
   const mm = lines.join(" ").match(/up to (\d+) minutes/i);
   return { month: +dm[1], day: +dm[2], sailings, pickups, maxMin: mm ? +mm[1] : null };
 }
-// Bus sailings for one built schedule: tripId -> { from, to, dep, pickup, maxMin, url }.
-function busReplacements(schedule, bulletins) {
-  const out = {};
-  if (!schedule) return out;
+// What the bulletins for a built schedule's day say about its sailings.
+// -> { buses: key -> { from, to, dep, sched, pickup, maxMin, url }, changes: key -> { mode, ... } }
+// key: sailingRowKey, one row of the board (a loop trip is several rows with one trip id).
+// buses: sailings run by bus; dep is when the bus leaves (a bus can leave later than the ferry it
+// replaces), sched the ferry's time. changes: "cancelled" sailings, and "ferry" sailings the bulletin
+// gives another time for ({ dep, arr } as stated). A listed time that is in the timetable is that
+// sailing; one that isn't goes with the nearest sailing the bulletin leaves unlisted, in the same
+// direction, within BULLETIN_SHIFT_MIN. "Added" service has no sailing to go with and is left out.
+const BULLETIN_SHIFT_MIN = 25;
+const sailingRowKey = (t) => `${t.tripId}|${t.dep}|${t.stops.at(-1)}`;
+function bulletinChanges(schedule, bulletins) {
+  const buses = {}, changes = {};
+  if (!schedule) return { buses, changes };
   const month = +schedule.serviceDate.slice(4, 6), day = +schedule.serviceDate.slice(6, 8);
   const norm = (n) => terminalName(n).toLowerCase();
   for (const b of bulletins) {
     if (b.month !== month || b.day !== day) continue;
-    for (const s of b.sailings) {
-      if (s.mode !== "bus") continue;
-      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
-        if (t.dep !== s.dep || norm(d.from) !== norm(s.from) || norm(t.stops.at(-1)) !== norm(s.to)) continue;
-        const pickup = b.pickups.find((p) => p.terminal && norm(p.terminal) === norm(d.from));
-        out[t.tripId] = { from: d.from, to: t.stops.at(-1), dep: t.dep, pickup: pickup ? pickup.at : null, maxMin: b.maxMin, url: b.url || null };
+    const dirs = new Map();
+    for (const s of b.sailings) { const k = `${norm(s.from)}|${norm(s.to)}`; if (!dirs.has(k)) dirs.set(k, []); dirs.get(k).push(s); }
+    for (const [k, listed] of dirs) {
+      const trips = [];
+      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) if (`${norm(d.from)}|${norm(t.stops.at(-1))}` === k) trips.push({ t, from: d.from });
+      const pairs = [], free = new Set(trips);
+      const rest = listed.filter((s) => {
+        if (s.mode === "added") return false;
+        const hit = [...free].find((x) => x.t.dep === s.dep);
+        if (hit) { free.delete(hit); pairs.push([s, hit]); }
+        return !hit;
+      });
+      for (const s of rest) {
+        const near = [...free].map((x) => [Math.abs(x.t.dep - s.dep), x]).filter(([gap]) => gap <= BULLETIN_SHIFT_MIN).sort((a, b) => a[0] - b[0])[0];
+        if (near) { free.delete(near[1]); pairs.push([s, near[1]]); }
+      }
+      for (const [s, { t, from }] of pairs) {
+        const base = { from, to: t.stops.at(-1), sched: t.dep, url: b.url || null };
+        if (s.mode === "bus") {
+          const pickup = b.pickups.find((p) => p.terminal && norm(p.terminal) === norm(from));
+          buses[sailingRowKey(t)] = { ...base, dep: s.leaves ?? s.dep, pickup: pickup ? pickup.at : null, maxMin: b.maxMin };
+        } else if (s.mode === "cancelled") changes[sailingRowKey(t)] = { ...base, mode: "cancelled", dep: t.dep };
+        else if (s.mode === "ferry") {
+          const dep = s.leaves ?? s.dep, arr = s.arr ?? null;
+          if (dep !== t.dep || (arr != null && arr !== t.arr)) changes[sailingRowKey(t)] = { ...base, mode: "ferry", dep, arr };
+        }
       }
     }
   }
-  return out;
+  return { buses, changes };
 }
+const busReplacements = (schedule, bulletins) => bulletinChanges(schedule, bulletins).buses;
 
 // ---------- live vessels against the schedule ----------
 // Matches each live boat to the trip it is running (by its position on the trip's GTFS shape and
@@ -921,7 +1140,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const estDep = Math.max(n.dep, eta + TURNAROUND_MIN);
       v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
     }
-    if (t.block) memory.set(v.mmsi, t.block);
+    if (t.block) {
+      // Seen sailing this block: no other boat is still "the boat for it" (one remembered on it
+      // from an earlier run, or from yesterday, would otherwise claim its later sailings from the
+      // dock and leave the sailings it's really for without a boat).
+      for (const [mmsi, b] of memory) if (b === t.block && mmsi !== v.mmsi) memory.delete(mmsi);
+      memory.set(v.mmsi, t.block);
+    }
   }
 
   // 2. Docked boats -> their next departure from this terminal (same block if we know it). So are
@@ -945,7 +1170,13 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     // Larkspur), unless it's the block we've seen it on.
     const fit = options.filter((t) => fitsRoute(v.name, t));
     const soon = fit.filter((t) => t.dep >= nowFor(t) - 5);
-    const n = options.find((t) => known && t.block === known) || soon.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi) || soon[0] || fit[0];
+    // Not, if it can be helped, a sailing on a block another boat has been seen working today:
+    // that boat is coming back for it. (GOLDEN GATE, tied up at Larkspur at 6:10 and usually on the
+    // 7:15, isn't for the 7:15 on the day MENDOCINO is out on that block; it's for the 6:30.)
+    const others = (t) => !!t.block && [...memory].some(([mmsi, b]) => b === t.block && mmsi !== v.mmsi);
+    const free = soon.filter((t) => !others(t));
+    const usually = (list) => list.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi);
+    const n = options.find((t) => known && t.block === known) || usually(free) || free[0] || usually(soon) || soon[0] || fit[0];
     if (!n) continue;
     taken.add(n.tripId);
     const m = nowFor(n);
@@ -1015,8 +1246,150 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   return all.map(({ xy, departed, ...v }) => v);
 }
 
-module.exports = {
+// ---------- boats an operator reports itself (511 StopMonitoring) ----------
+// SF Bay Ferry's predictions name the boat on each sailing under way or boarding, with its position.
+// -> boats shaped like trackVessels', so the board shows both operators' the same way. No guessing:
+// the operator says which boat is on which sailing. schedule: that operator's buildSchedule; g: its feed.
+// fixes: AIS fixes of its fleet; a newer one replaces the position 511 gave (and adds speed and course).
+// SF Bay Ferry's own real-time feed (GTFS-Realtime through Swiftly, as JSON): vehicle positions and
+// trip updates -> predictions shaped like parseStopMonitoring's, so siriVessels reads either. The
+// boat's position, speed (m/s in the feed) and course ride on the records of the trip it is on;
+// its later trips' records carry no position. idle: boats on no trip, where they last reported.
+// g: the operator's GTFS (for stop names).
+function swiftlyPredictions(positions, updates, g, feed = "Swiftly") {
+  const iso = (sec) => (Number(sec) > 0 ? new Date(Number(sec) * 1000).toISOString() : null);
+  const stopName = new Map((g?.stops || []).map((x) => [String(x.stop_id), x.stop_name]));
+  const real = (id) => !!id && !/schedBasedVehicle/i.test(id); // Swiftly's stand-in for a boat it can't see
+  const byTrip = new Map();
+  for (const e of arr(pick(updates || {}, "entity"))) {
+    const u = pick(e, "tripUpdate", "trip_update"); if (!u) continue;
+    const tripId = String(pick(pick(u, "trip") || {}, "tripId", "trip_id") || ""), veh = String(pick(pick(u, "vehicle") || {}, "label", "id") || "");
+    if (!tripId || !real(veh)) continue;
+    byTrip.set(`${veh}|${tripId}`, arr(pick(u, "stopTimeUpdate", "stop_time_update")).map((x) => ({
+      stopId: String(pick(x, "stopId", "stop_id") || ""),
+      arr: iso(pick(pick(x, "arrival") || {}, "time")), dep: iso(pick(pick(x, "departure") || {}, "time")),
+    })).filter((x) => x.stopId));
+  }
+  const out = [], idle = [], on = new Set();
+  for (const e of arr(pick(positions || {}, "entity"))) {
+    const v = pick(e, "vehicle"); if (!v) continue;
+    const name = String(pick(pick(v, "vehicle") || {}, "label", "id") || ""), pos = pick(v, "position") || {};
+    const lat = num(pick(pos, "latitude")), lon = num(pick(pos, "longitude"));
+    if (!real(name) || lat == null || lon == null) continue;
+    const speed = num(pick(pos, "speed")), at = { lat, lon, recordedAt: iso(pick(v, "timestamp")), sog: speed != null ? Math.round(speed * 1.94384 * 10) / 10 : null, cog: num(pick(pos, "bearing")) };
+    const tripId = String(pick(pick(v, "trip") || {}, "tripId", "trip_id") || "");
+    if (!tripId) { idle.push({ name, ...at, time: at.recordedAt }); continue; }
+    const key = `${name}|${tripId}`, stopId = String(pick(v, "stopId", "stop_id") || "");
+    const stopped = /STOPPED_AT/i.test(String(pick(v, "currentStatus", "current_status") || ""));
+    const calls = [...(byTrip.get(key) || [])];
+    if (stopId && !calls.some((c) => c.stopId === stopId)) calls.unshift({ stopId, arr: null, dep: null }); // where it is, or is heading
+    on.add(key);
+    for (const c of calls) out.push({ tripId, line: "", stopId: c.stopId, stopName: stopName.get(c.stopId) || "", destination: "", vehicle: name, operator: "", feed,
+      ...at, atStop: stopped && c.stopId === stopId, aimedArr: null, expectedArr: c.arr, aimedDep: null, expectedDep: c.dep || c.arr });
+  }
+  for (const [key, calls] of byTrip) {
+    if (on.has(key)) continue;
+    const [vehicle, tripId] = key.split("|");
+    for (const c of calls) out.push({ tripId, line: "", stopId: c.stopId, stopName: stopName.get(c.stopId) || "", destination: "", vehicle, operator: "", feed,
+      lat: null, lon: null, atStop: false, recordedAt: null, aimedArr: null, expectedArr: c.arr, aimedDep: null, expectedDep: c.dep || c.arr });
+  }
+  return { predictions: out, idle };
+}
+
+// idle: the operator's boats on no sailing ([{ name, lat, lon, time, sog, cog }], swiftlyPredictions),
+// shown where they last reported.
+function siriVessels(predictions, schedule, g, now = new Date(), fixes = [], idle = []) {
+  const { minutes } = pacificNow(now);
+  const whole = new Map();
+  for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
+    if (t.through || whole.has(t.tripId)) continue;
+    const f = t.full || { stops: t.stops, times: [[t.dep, t.dep], [t.arr, t.arr]], gate: t.gate, gates: [t.gate, t.arrGate ?? null] };
+    whole.set(t.tripId, { tripId: t.tripId, route: r.id, block: t.block, shape: t.shape, stops: f.stops, times: f.times, gate: f.gate,
+      gates: f.gates || [], arrGate: (f.gates || []).at(-1) ?? null,
+      dep: f.times[0][1], arr: f.times[f.times.length - 1][0], from: f.stops[0], to: f.stops[f.stops.length - 1] });
+  }
+  const byBlock = {};
+  for (const t of whole.values()) if (t.block) (byBlock[t.block] ||= []).push(t);
+  for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
+  const tripOut = (t) => ({ tripId: t.tripId, route: t.route, block: t.block, from: t.from, to: t.to, stops: t.stops, dep: t.dep, arr: t.arr, gate: t.gate, arrGate: t.arrGate, gates: t.gates });
+  const lines = shapeLines(g);
+  const terminals = Object.entries(schedule.terminals || {}).map(([n, [lat, lon]]) => [n, toXY(lat, lon)]);
+  // A clock time near a trip's: minutes on the trip's own scale (past-midnight trips run past 1440).
+  const minNear = (iso, ref) => { if (!iso) return null; const m = pacificNow(new Date(iso)).minutes; return m + Math.round((ref - m) / 1440) * 1440; };
+  const boats = new Map();
+  for (const p of predictions) {
+    if (!p.vehicle || p.lat == null || p.lon == null || !whole.has(p.tripId)) continue;
+    if (!boats.has(p.vehicle)) boats.set(p.vehicle, []);
+    boats.get(p.vehicle).push(p);
+  }
+  const out = [];
+  for (const [name, all] of boats) {
+    const t = all.map((p) => whole.get(p.tripId)).sort((a, b) => a.dep - b.dep)[0]; // the sailing it is on (or boarding)
+    const calls = all.filter((p) => p.tripId === t.tripId).map((p) => ({ ...p, k: t.stops.indexOf(terminalName(p.stopName)) })).filter((c) => c.k >= 0).sort((a, b) => a.k - b.k);
+    if (!calls.length) continue;
+    const c0 = calls[0], time511 = c0.recordedAt && Number.isFinite(Date.parse(c0.recordedAt)) ? c0.recordedAt : now.toISOString();
+    const fix = aisFixFor(name, c0.lat, c0.lon, time511, fixes, now);
+    const at = fix || { lat: c0.lat, lon: c0.lon, time: time511 }, time = at.time;
+    const xy = toXY(at.lat, at.lon);
+    const [terminal, km] = terminals.map(([n, q]) => [n, Math.hypot(q[0] - xy[0], q[1] - xy[1])]).sort((a, b) => a[1] - b[1])[0] || [null, Infinity];
+    const ageSec = Math.max(0, Math.round((now - Date.parse(time)) / 1000));
+    // 511 can say "at stop" for a boat still sailing in to start its run; believe that only at the dock.
+    const dock = terminals.find(([n]) => n === t.stops[c0.k]);
+    const atStop = c0.atStop && (!dock || Math.hypot(dock[1][0] - xy[0], dock[1][1] - xy[1]) < AT_STOP_KM);
+    const feed = c0.feed || "511"; // who says which boat is on which sailing
+    const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: fix ? fix.source || "AIS" : feed, via: feed,
+      lat: at.lat, lon: at.lon, sog: fix ? fix.sog ?? null : c0.sog ?? null, cog: fix ? fix.cog ?? null : c0.cog ?? null, heading: fix?.heading ?? null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
+      nearest: { terminal, km: Math.round(km * 100) / 100 }, state: atStop ? "docked" : "underway", trip: null, next: null };
+    const m = t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes;
+    if (c0.k === 0) {
+      // Still to leave the first stop: tied up there, or on its way in to start the run.
+      const estDep = Math.max(t.dep, minNear(c0.expectedDep, t.dep) ?? t.dep, atStop && m > t.dep ? m : 0);
+      v.next = { ...tripOut(t), estDep, depDelay: estDep - t.dep };
+      if (!atStop) v.approaching = t.from;
+    } else {
+      const line = lines[t.shape], p = line && project(line, xy);
+      const stopEtas = t.stops.map((n, k) => {
+        const c = calls.find((x) => x.k === k), [sArr, sDep] = t.times[k];
+        if (!c) return { name: n, arr: sArr, dep: sDep, passed: k < c0.k, eta: k < c0.k ? null : sArr, km: 0 };
+        return { name: n, arr: sArr, dep: sDep, passed: false, eta: minNear(c.expectedArr || c.aimedArr, sArr) ?? sArr, km: 0 };
+      });
+      const eta = stopEtas.at(-1).eta;
+      const end = terminals.find(([n]) => n === t.to);
+      const remainingKm = p && p.d < 1.5 ? Math.max(0, line.total - p.along) : end ? Math.hypot(end[1][0] - xy[0], end[1][1] - xy[1]) : 0;
+      if (!fix && v.cog == null && p && p.d < 1.5 && !atStop) v.cog = v.heading = Math.round(p.bearing);
+      v.trip = { ...tripOut(t), remainingKm: Math.round(remainingKm * 100) / 100, eta, arrDelay: eta - t.arr, stopEtas };
+      const n = t.block && byBlock[t.block].find((x) => x.dep > t.dep);
+      if (n) { const estDep = Math.max(n.dep, eta + TURNAROUND_MIN); v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep }; }
+    }
+    out.push(v);
+  }
+  const op = schedule.routes[0]?.operator || null;
+  for (const b of idle) {
+    if (!b.name || boats.has(b.name) || b.lat == null || b.lon == null) continue;
+    const xy = toXY(b.lat, b.lon), time = b.time || now.toISOString();
+    const [terminal, km] = terminals.map(([n, q]) => [n, Math.hypot(q[0] - xy[0], q[1] - xy[1])]).sort((x, y) => x[1] - y[1])[0] || [null, Infinity];
+    const ageSec = Math.max(0, Math.round((now - Date.parse(time)) / 1000)), sog = b.sog ?? null;
+    out.push({ mmsi: `${op || "511"}-${b.name}`, name: b.name.toUpperCase(), operator: op, source: b.feed || "Swiftly", via: b.feed || "Swiftly",
+      lat: b.lat, lon: b.lon, sog, cog: b.cog ?? null, heading: null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
+      nearest: { terminal, km: Math.round(km * 100) / 100 }, state: (sog ?? 0) >= MOVING_KN ? "underway" : km < 0.5 ? "docked" : "stopped", trip: null, next: null });
+  }
+  return out;
+}
+
+// NWS marine zones a route sails in: PZZ530 is SF Bay north of the Bay Bridge (and San Pablo Bay),
+// PZZ531 south of it. Every route here touches the SF Ferry Building, just north of the bridge, so
+// it's the other end that tells: Oakland, Alameda, Harbor Bay and South SF lie south.
+const BRIDGE_LAT = 37.80;
+function marineZonesFor(route, terminals = {}) {
+  const names = new Set(route.directions.flatMap((d) => [d.from, d.to]));
+  names.delete("San Francisco");
+  const lats = [...names].map((n) => terminals[n]?.[0]).filter((x) => x != null);
+  return lats.length && lats.every((lat) => lat < BRIDGE_LAT) ? ["PZZ531"] : ["PZZ530"];
+}
+
+module.exports = { decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
-  terminalName, activeServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements,
+  terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
+  combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
 };

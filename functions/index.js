@@ -1,10 +1,11 @@
-// Firebase Cloud Function that backs the GG Ferry board.
+// Firebase Cloud Function that backs the ferry board: Golden Gate Ferry and San Francisco Bay Ferry.
 // Routes (all GET, served under /api/** via the Hosting rewrite in firebase.json):
-//   /api/schedule  today's timetable for every Golden Gate Ferry route (511 GTFS)
-//   /api/live      real-time departure predictions (511 StopMonitoring)
-//   /api/alerts    Golden Gate Ferry service alerts (511 servicealerts)
+//   /api/schedule  today's timetable for every route of both operators (511 GTFS)
+//   /api/live      real-time departure predictions (511 StopMonitoring; SF Bay Ferry publishes them)
+//   /api/alerts    service alerts (511 servicealerts, plus Golden Gate's own page)
 //   /api/marine    NWS marine alerts for SF Bay zones (small craft advisories etc.)
-//   /api/vessels   live GG Ferry positions (MarineTraffic API, or AISstream.io as fallback)
+//   /api/vessels   live boats: Golden Gate's from AIS (MarineTraffic API, or AISstream.io as
+//                  fallback), SF Bay Ferry's as it reports them itself through 511
 const { onRequest } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { initializeApp } = require("firebase-admin/app");
@@ -19,8 +20,13 @@ const vesselDoc = () => getFirestore().doc("live/vessels");
 const BAY511_KEY = defineSecret("BAY511_KEY");
 const MARINETRAFFIC_KEY = defineSecret("MARINETRAFFIC_KEY"); // set to "-" if you don't have one
 const AISSTREAM_KEY = defineSecret("AISSTREAM_KEY"); // set to "-" if you don't have one
+// SF Bay Ferry's own real-time feed (GTFS-Realtime through Swiftly). Set to "-" to use 511 for its boats.
+const SWIFTLY_KEY = defineSecret("SWIFTLY_API_KEY");
+const SWIFTLY_AGENCY = defineString("SWIFTLY_AGENCY", { default: "sfbay-ferry" });
 const OPERATOR = defineString("GG_OPERATOR_ID", { default: "GF" }); // 511 operator id for Golden Gate Ferry
-const MARINE_ZONES = defineString("MARINE_ZONES", { default: "PZZ530" }); // SF Bay north of the Bay Bridge: where all GG ferries sail
+// A second operator shown on the same board, with boats and predictions from 511. Empty = none.
+const OPERATOR2 = defineString("SB_OPERATOR_ID", { default: "SB" }); // San Francisco Bay Ferry
+const MARINE_ZONES = defineString("MARINE_ZONES", { default: "PZZ530,PZZ531" }); // SF Bay north and south of the Bay Bridge
 const EXTRA_MMSIS = defineString("GG_MMSIS", { default: "" }); // optional comma list to pin vessels
 const VESSEL_TTL = defineString("VESSEL_TTL_SECONDS", { default: "90" });
 // Gate closures to apply whatever the alerts say, e.g. "C>B": Gate C is closed and boats use B.
@@ -70,7 +76,7 @@ const u511 = (path, params) =>
 
 // ---- handlers ----
 
-const gtfs = { data: null, at: 0, pending: null };
+const gtfs = {}; // operator id -> { data, at, pending }
 const blockMemory = new Map(); // mmsi -> GTFS block, so docked boats keep the trip chain they were on
 const tripsRun = new Map(); // tripId -> { mmsi, name, at }: the boat seen sailing each trip today
 const gatesSeen = {}; // terminal -> { gate: ISO time a GG boat was last seen tied up there } (this instance's memory)
@@ -87,6 +93,8 @@ async function openSailingLog(date) {
   sailingLog.pending ||= (async () => {
     const [today, ...past] = await getFirestore().getAll(...[date, ...L.sameKindDates(date, USUAL_DAYS)].map(logDoc));
     const d = today.exists ? today.data() : {};
+    // A new service day: boats don't keep yesterday's blocks (they're reassigned overnight).
+    if (sailingLog.date) blockMemory.clear();
     sailingLog.runs = d.runs || {};
     sailingLog.saved = JSON.stringify({ runs: sailingLog.runs, blocks: d.blocks || {} });
     for (const [id, r] of Object.entries(sailingLog.runs)) {
@@ -130,8 +138,10 @@ async function saveSailingLog() {
 // and instance shares one copy, and 511 is asked for it only every GTFS_MAX_AGE_H hours.
 const GTFS_MAX_AGE_H = 8;
 const GTFS_PART = 900 * 1024;
-const gtfsDoc = (k) => getFirestore().doc(k == null ? "cache/gtfs" : `cache/gtfs_${k}`);
-async function fetchGtfs() {
+async function fetchGtfs(op) {
+  // The first operator's copy keeps the names it has always had.
+  const base = op === OPERATOR.value() ? "cache/gtfs" : `cache/gtfs${op}`;
+  const gtfsDoc = (k) => getFirestore().doc(k == null ? base : `${base}_${k}`);
   try {
     const head = await gtfsDoc().get();
     const at = head.exists ? Date.parse(head.get("at")) : 0;
@@ -140,7 +150,7 @@ async function fetchGtfs() {
       return { data: L.loadGtfsZip(Buffer.concat(parts.map((p) => Buffer.from(p.get("data"))))), at };
     }
   } catch (err) { console.error("gtfs cache read", err); }
-  const res = await get(u511("datafeeds", { operator_id: OPERATOR.value() }), { timeout: 45000 });
+  const res = await get(u511("datafeeds", { operator_id: op }), { timeout: 45000 });
   const buf = Buffer.from(await res.arrayBuffer());
   const data = L.loadGtfsZip(buf), at = Date.now();
   try {
@@ -151,50 +161,96 @@ async function fetchGtfs() {
   return { data, at };
 }
 
+// One operator's parsed feed, kept until it's GTFS_MAX_AGE_H old.
+async function feed(op) {
+  const f = (gtfs[op] ||= { data: null, at: 0, pending: null });
+  if (!(f.data && Date.now() - f.at < GTFS_MAX_AGE_H * 3600 * 1000)) {
+    try {
+      f.pending ||= fetchGtfs(op);
+      ({ data: f.data, at: f.at } = await f.pending);
+    } catch (err) {
+      console.error("gtfs", op, err);
+      if (!f.data) throw err;
+    } finally {
+      f.pending = null;
+    }
+  }
+  return f;
+}
+// Each operator's timetable (today, with tomorrow inside) built from its feed on each call, so
+// midnight rolls over cleanly. The second operator is left out if its feed can't be had.
+// -> { gf, sb } each { op, g, sched, at } (sb null when off or failed)
+async function schedules() {
+  const build = async (op, opts) => {
+    const f = await feed(op);
+    const sched = L.buildSchedule(f.data, new Date(), opts);
+    // Tomorrow too, so the board can lead with it once today's last boat has gone.
+    sched.tomorrow = L.buildSchedule(f.data, new Date(Date.now() + 24 * 3600 * 1000), opts);
+    for (const s of [sched, sched.tomorrow]) for (const r of s.routes) r.marineZones = L.marineZonesFor(r, s.terminals);
+    return { op, g: f.data, sched, at: f.at };
+  };
+  const op2 = OPERATOR2.value().trim();
+  const [gf, sb] = await Promise.all([
+    build(OPERATOR.value(), { emptyHops: L.parseEmptyHops(EMPTY_HOPS.value()) }),
+    op2 ? build(op2, { through: true }).catch((err) => { console.error("schedule", op2, err); return null; }) : null,
+  ]);
+  return { gf, sb };
+}
+const routeTerminals = (sched) => sched.routes.map((x) => ({ id: x.id, terminals: [...new Set(x.directions.flatMap((d) => [d.from, d.to]))] }));
+
 const handlers = {
   async schedule() {
-    // Keep the parsed feed until it's GTFS_MAX_AGE_H old; build "today" from it on each call so
-    // midnight rolls over cleanly.
-    const fresh = gtfs.data && Date.now() - gtfs.at < GTFS_MAX_AGE_H * 3600 * 1000;
-    if (!fresh) {
-      try {
-        gtfs.pending ||= fetchGtfs();
-        ({ data: gtfs.data, at: gtfs.at } = await gtfs.pending);
-      } catch (err) {
-        console.error("gtfs", err);
-        if (!gtfs.data) throw err;
-      } finally {
-        gtfs.pending = null;
-      }
-    }
-    // Tomorrow too, so the board can lead with it once today's last boat has gone.
-    const opts = { emptyHops: L.parseEmptyHops(EMPTY_HOPS.value()) };
-    const tomorrow = L.buildSchedule(gtfs.data, new Date(Date.now() + 24 * 3600 * 1000), opts);
-    return { ...L.buildSchedule(gtfs.data, new Date(), opts), tomorrow, feedFetchedAt: new Date(gtfs.at).toISOString() };
+    const { gf, sb } = await schedules();
+    return { ...L.combineSchedules([gf.sched, sb?.sched]), feedFetchedAt: new Date(gf.at).toISOString() };
   },
 
+  // Golden Gate publishes no predictions through 511 (asked rarely, in case it starts); SF Bay
+  // Ferry's carry its boats too. 511 allows 60 requests an hour: 30 + 6 here, 12 for alerts.
   async live() {
-    return cached("live", 120, async () => {
-      const res = await get(u511("StopMonitoring", { agency: OPERATOR.value(), format: "json" }));
+    const one = (name, ttl, op) => cached(name, ttl, async () => {
+      const res = await get(u511("StopMonitoring", { agency: op, format: "json" }));
       return { predictions: L.parseStopMonitoring(L.parseJson511(await res.text())) };
-    });
+    }).catch((err) => ({ predictions: [], stale: true, error: String(err.message || err) }));
+    const op2 = OPERATOR2.value().trim();
+    // The second operator's own feed when we have a key for it (two requests each 30 s, against
+    // Swiftly's 180 per 15 min); 511's copy of it when we don't, or when that fails or comes back empty.
+    const sw = keyOf(SWIFTLY_KEY), agency = SWIFTLY_AGENCY.value().trim();
+    const own = async () => {
+      if (!op2 || !sw || !agency) return null;
+      try {
+        const r = await cached("liveSwiftly", 30, async () => {
+          const g = (await feed(op2)).data;
+          const [vp, tu] = await Promise.all(["gtfs-rt-vehicle-positions", "gtfs-rt-trip-updates"].map(async (e) =>
+            (await get(`https://api.goswift.ly/real-time/${encodeURIComponent(agency)}/${e}?format=json`, { headers: { Authorization: sw } })).json()));
+          const out = L.swiftlyPredictions(vp, tu, g);
+          if (!out.predictions.length && !out.idle.length) throw new Error("Swiftly: empty feed");
+          return { ...out, feed: "Swiftly" };
+        });
+        return r.stale ? null : r;
+      } catch (err) { console.error("live: Swiftly", err); return null; }
+    };
+    const [a, b] = await Promise.all([one("live", 600, OPERATOR.value()), own().then((r) => r || (op2 ? one(`live${op2}`, 120, op2) : null))]);
+    const stale = b ? b.stale : a.stale; // the feed that has predictions decides whether to retry
+    return { predictions: [...a.predictions, ...(b?.predictions || [])], ...(b?.idle ? { idle: b.idle } : {}), ...(b ? { feed: b.feed || "511" } : {}), cachedAt: (b || a).cachedAt, ...(stale ? { stale } : {}) };
   },
 
   async alerts() {
-    const r = await cached("alerts", 300, async () => {
-      const res = await get(u511("servicealerts", { agency: OPERATOR.value(), format: "json" }));
-      return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())) };
+    const one = (name, op) => cached(name, 600, async () => {
+      const res = await get(u511("servicealerts", { agency: op, format: "json" }));
+      return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())).map((a) => ({ ...a, operator: op })) };
     });
+    const op2 = OPERATOR2.value().trim();
+    const [r, r2] = await Promise.all([one("alerts", OPERATOR.value()),
+      op2 ? one(`alerts${op2}`, op2).catch((err) => { console.error("alerts", op2, err); return null; }) : null]);
     // Golden Gate's own ferry alerts too: it posts some (ticketing, parking, king tides) only there.
     let gg = [], gates = [];
     try {
-      const sched = await handlers.schedule();
-      gates = sched.gates || [];
-      const routes = sched.routes.map((x) => ({ id: x.id, terminals: [...new Set(x.directions.flatMap((d) => [d.from, d.to]))] }));
-      gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routes);
+      const { gf } = await schedules();
+      gates = gf.sched.gates || [];
+      gg = L.parseGgFerryAlerts((await ggAlertsPage()).html, routeTerminals(gf.sched)).map((a) => ({ ...a, operator: OPERATOR.value() }));
     } catch (err) { console.error("alerts: goldengate.org", err); }
     const alerts = L.mergeAlerts(r.alerts, gg);
-    return { ...r, alerts, gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings() };
+    return { ...r, alerts: [...alerts, ...(r2?.alerts || [])], gateNotices: [...L.parseGateOverrides(GATE_OVERRIDES.value()), ...L.gateNotices(alerts, gates)], buses: await busSailings(), changes: sailingChanges };
   },
 
   async marine() {
@@ -207,24 +263,27 @@ const handlers = {
     });
   },
 
-  async vessels() {
+  // sb: false leaves out the second operator's boats (the sailing recorder, which only logs AIS runs).
+  async vessels({ sb: withSb = true } = {}) {
     const mt = keyOf(MARINETRAFFIC_KEY), ais = keyOf(AISSTREAM_KEY);
     // Raw fixes are cached (MarineTraffic bills per call; AIS fixes come from Firestore);
     // matching to trips runs on every request so estimates use the current minute.
-    const raw = await cached("vesselFixes", mt ? Number(VESSEL_TTL.value()) || 90 : 30, async () => {
+    const { sbFixes = [], ...raw } = await cached("vesselFixes", mt ? Number(VESSEL_TTL.value()) || 90 : 30, async () => {
       const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
       if (mt) return { provider: "MarineTraffic", vessels: await marineTraffic(mt, extra) };
       if (ais) return { provider: "AISstream", ...(await storedAisFixes()) };
       return { provider: null, vessels: [], note: "Set MARINETRAFFIC_KEY or AISSTREAM_KEY to show vessels." };
     });
-    let sched = null;
-    try { sched = await handlers.schedule(); } catch (err) { console.error("vessels: schedule", err); }
+    // AIS boats are Golden Gate's and are matched against its timetable only.
+    let sched = null, parts = null;
+    try { parts = await schedules(); sched = parts.gf.sched; } catch (err) { console.error("vessels: schedule", err); }
+    const g = parts?.gf.g;
     let logOpen = false;
     if (sched) {
       try { await openSailingLog(sched.serviceDate); logOpen = true; } catch (err) { console.error("vessels: sailing log", err); }
     }
-    const vessels = sched && gtfs.data
-      ? L.trackVessels(gtfs.data, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set(Object.keys((await busSailings())[sched.serviceDate] || {})),
+    const vessels = sched && g
+      ? L.trackVessels(g, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set([...Object.keys((await busSailings())[sched.serviceDate] || {}).map((k) => k.split("|")[0]), ...cancelledToday(sched.serviceDate)]),
         logOpen ? sailingLog.usual : new Map())
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
     if (logOpen) await saveSailingLog().catch((err) => console.error("vessels: save sailing log", err));
@@ -232,8 +291,20 @@ const handlers = {
     const ran = Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name || r.mmsi]));
     // Without the timetable (e.g. the first request after a cold start, if the feed failed) boats
     // can't be matched to sailings: say so, so the page retries and nothing caches this answer.
-    const degraded = !(sched && gtfs.data);
-    return { ...raw, vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN, ...(degraded ? { degraded } : {}) };
+    const degraded = !(sched && g);
+    for (const v of vessels) v.operator = OPERATOR.value();
+    // The second operator's boats, as it reports them (which boat, where, on which sailing).
+    let also = null;
+    if (withSb && parts?.sb) {
+      try {
+        const live = await handlers.live();
+        const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes, live.idle || []);
+        vessels.push(...boats);
+        also = live.feed || "511";
+        await learnSbFleet(boats.map((v) => v.name)).catch((err) => console.error("vessels: fleet names", err));
+      } catch (err) { console.error("vessels: 511 boats", err); }
+    }
+    return { ...raw, ...(also ? { also } : {}), vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN, ...(degraded ? { degraded } : {}) };
   },
 };
 
@@ -265,9 +336,12 @@ function ggAlertsPage() {
     }
   });
 }
+// Cancelled and retimed sailings from the same bulletins, by service day (set by busSailings).
+let sailingChanges = {};
+const cancelledToday = (ymd) => Object.entries(sailingChanges[ymd] || {}).filter(([, c]) => c.mode === "cancelled").map(([k]) => k.split("|")[0]);
 async function busSailings() {
   try {
-    const sched = await handlers.schedule();
+    const sched = (await schedules()).gf.sched;
     const names = [...new Set(sched.routes.flatMap((r) => r.directions.flatMap((d) => [d.from, d.to])))];
     const page = await ggAlertsPage();
     const key = `bulletins ${page.at}`; // read the bulletins again whenever the page is fetched again
@@ -277,12 +351,14 @@ async function busSailings() {
       for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
         try {
           const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);
-          if (b && b.sailings.some((s) => s.mode === "bus")) out.push({ ...b, url });
+          if (b && b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null)) out.push({ ...b, url });
         } catch (err) { console.error("bulletin", url, err); }
       }
       return { bulletins: out };
     });
-    return Object.fromEntries([sched, sched.tomorrow].map((s) => [s.serviceDate, L.busReplacements(s, bulletins)]));
+    const days = [sched, sched.tomorrow].map((s) => [s.serviceDate, L.bulletinChanges(s, bulletins)]);
+    sailingChanges = Object.fromEntries(days.map(([ymd, c]) => [ymd, c.changes]));
+    return Object.fromEntries(days.map(([ymd, c]) => [ymd, c.buses]));
   } catch (err) {
     console.error("busSailings", err);
     return {};
@@ -316,11 +392,25 @@ async function storedAisFixes() {
   const d = snap.exists ? snap.data() : {};
   const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
   const vessels = Object.values(d.fixes || {}).filter((v) => Date.parse(v.time) >= cutoff);
-  return { vessels, listenerUpdatedAt: d.updatedAt || null };
+  return { vessels, sbFixes: Object.values(d.sbFixes || {}), listenerUpdatedAt: d.updatedAt || null };
+}
+
+// Boat names SF Bay Ferry has reported through 511, so the AIS listener knows which vessels are its.
+const sbFleetDoc = () => getFirestore().doc("live/sbFleet");
+let sbFleetSeen = null;
+async function sbFleetNames() {
+  if (!sbFleetSeen) { const snap = await sbFleetDoc().get(); sbFleetSeen = new Set([...L.SB_FLEET, ...((snap.exists && snap.data().names) || [])]); }
+  return sbFleetSeen;
+}
+async function learnSbFleet(names) {
+  const seen = await sbFleetNames(), fresh = [...new Set(names.map(L.normName))].filter((n) => n && !seen.has(n));
+  if (!fresh.length) return;
+  fresh.forEach((n) => seen.add(n));
+  await sbFleetDoc().set({ names: [...seen].filter((n) => !L.SB_FLEET.includes(n)) }, { merge: true });
 }
 
 const LISTEN_SECONDS = 280; // of each 5-minute slot; the function times out at 300
-function listenAis(key, state, extra, until) {
+function listenAis(key, state, extra, until, sbNames) {
   return new Promise((resolve) => {
     const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
     let finished = false, timer;
@@ -335,7 +425,7 @@ function listenAis(key, state, extra, until) {
     timer = setTimeout(() => done("timeout"), Math.max(0, until - Date.now())); // includes the (sometimes 30 s+) handshake
     ws.onopen = () => ws.send(JSON.stringify({
       APIKey: key,
-      BoundingBoxes: [L.BAY_BOX],
+      BoundingBoxes: [sbNames ? L.AIS_BOX : L.BAY_BOX],
       FilterMessageTypes: ["PositionReport", "StandardClassBPositionReport", "ShipStaticData"],
     }));
     ws.onmessage = async (ev) => {
@@ -344,7 +434,10 @@ function listenAis(key, state, extra, until) {
         const msg = JSON.parse(text);
         if (msg.error) { console.error("aisstream", msg.error); return done("error"); }
         state.heard++;
-        if (L.applyAisMessage(state, msg, extra)) state.dirty = true;
+        // Golden Gate's boats as before: only inside the central Bay box.
+        const { latitude: lat, longitude: lon } = msg.MetaData || {};
+        if ((!sbNames || lat == null || L.inBox(lat, lon)) && L.applyAisMessage(state, msg, extra)) state.dirty = true;
+        if (sbNames && L.applyFleetAisMessage(state.sb, msg, sbNames)) state.dirty = true;
       } catch (err) { console.error("aisstream message", err); }
     };
     ws.onerror = (e) => { console.error("aisstream", e && e.message); done("error"); };
@@ -370,11 +463,14 @@ exports.aisListener = onSchedule(
     const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
     const snap = await vesselDoc().get();
     const prev = snap.exists ? snap.data() : {};
-    const state = { known: prev.known || {}, fixes: prev.fixes || {}, heard: 0, dirty: false };
+    const state = { known: prev.known || {}, fixes: prev.fixes || {}, sb: { known: prev.sbKnown || {}, fixes: prev.sbFixes || {} }, heard: 0, dirty: false };
+    sbFleetSeen = null; // re-read each run: /api/vessels adds the names 511 reports
+    const sbNames = OPERATOR2.value() ? [...(await sbFleetNames().catch(() => new Set(L.SB_FLEET)))] : null;
     const save = async () => {
       const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
       for (const [m, v] of Object.entries(state.fixes)) if (Date.parse(v.time) < cutoff) delete state.fixes[m];
-      await vesselDoc().set({ known: state.known, fixes: state.fixes, updatedAt: new Date().toISOString() });
+      for (const [m, v] of Object.entries(state.sb.fixes)) if (Date.parse(v.time) < cutoff) delete state.sb.fixes[m];
+      await vesselDoc().set({ known: state.known, fixes: state.fixes, sbKnown: state.sb.known, sbFixes: state.sb.fixes, updatedAt: new Date().toISOString() });
       state.dirty = false;
     };
     // Save every 20 s so the board sees fixes while we're still listening.
@@ -383,7 +479,7 @@ exports.aisListener = onSchedule(
     let why;
     try {
       while (Date.now() < until - 20000) {
-        why = await listenAis(key, state, extra, until);
+        why = await listenAis(key, state, extra, until, sbNames);
         if (why === "timeout" || why === "error") break;
         await new Promise((r) => setTimeout(r, 2000)); // server closed: reconnect
       }
@@ -391,7 +487,7 @@ exports.aisListener = onSchedule(
       clearInterval(flusher);
       await save();
     }
-    console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries`);
+    console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries and ${Object.keys(state.sb.fixes).length} SF Bay Ferry boats`);
   }
 );
 
@@ -406,12 +502,12 @@ exports.sailingRecorder = onSchedule(
     memory: "512MiB",
     maxInstances: 1,
     retryCount: 0,
-    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY, SWIFTLY_KEY],
   },
   async () => {
     // Only while boats are running: nothing to record in the evening after the last sailing.
-    if (!L.sailingNear(await handlers.schedule())) return console.log("sailingRecorder: no sailings now, skipped");
-    const r = await handlers.vessels();
+    if (!L.sailingNear((await schedules()).gf.sched)) return console.log("sailingRecorder: no sailings now, skipped");
+    const r = await handlers.vessels({ sb: false });
     console.log(`sailingRecorder: ${r.vessels.length} boats, ${Object.keys(r.tripsRun || {}).length} sailings run today`);
   }
 );
@@ -424,7 +520,7 @@ exports.api = onRequest(
     maxInstances: 1, // single instance = one shared cache = predictable 511/MarineTraffic usage
     timeoutSeconds: 60,
     memory: "512MiB",
-    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY],
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY, SWIFTLY_KEY],
   },
   async (req, res) => {
     const name = req.path.replace(/^\/(api\/)?/, "").replace(/\/$/, "");

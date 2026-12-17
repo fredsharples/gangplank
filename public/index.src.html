@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2b3a40">
-<title>GG Ferry Board</title>
+<title>San Francisco Ferry</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet">
@@ -37,6 +37,7 @@ h1{margin:0;font:italic 700 17px/1.1 var(--head);color:var(--brass);letter-spaci
 .routes{display:flex;gap:6px;margin-top:8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .routes::-webkit-scrollbar{display:none}
 .routes button{flex:none;min-height:42px;padding:4px 16px;border-radius:21px;border:1px solid rgba(184,149,90,.55);background:transparent;color:var(--band-ink);font:700 18px/1 var(--head);white-space:nowrap;cursor:pointer}
+.routes .rsep{flex:none;width:1px;margin:8px 4px;background:rgba(184,149,90,.55)}
 .routes button[aria-pressed=true]{background:var(--band-ink);color:var(--band);border-color:var(--band-ink)}
 .refresh{flex:none;display:inline-flex;align-items:center;gap:8px;min-width:44px;height:44px;border-radius:22px;border:1px solid var(--brass);background:transparent;color:var(--band-ink);padding:0 16px 0 12px;cursor:pointer;font:600 14px var(--body)}
 .refresh .ri{display:block;flex:none}
@@ -87,7 +88,7 @@ h3.later{font:italic 700 15px var(--head);color:var(--mute);margin:4px 0 0}
 .late{color:var(--orange)}.ontime{color:var(--ok)}.cx{color:var(--orange);text-decoration:line-through}
 .dep.gone{opacity:.45}
 .busb{display:inline-block;font:700 11px/1.5 var(--text);letter-spacing:.06em;text-transform:uppercase;background:var(--orange);color:#fff;border-radius:3px;padding:0 6px;margin-right:6px;vertical-align:2px}
-.dep.bus .exp{color:var(--orange)}.dep .mid a{color:inherit}
+.dep.bus .exp{color:var(--orange)}.dep.off .t,.dep.off .mid{opacity:.6}.dep .boat.chg{display:block;margin-top:2px}.dep .mid a{color:inherit}
 details.earlier summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--mute);font-size:14px}
 .empty{padding:18px;border-radius:8px;background:var(--card);color:var(--mute);font-style:italic}
 #map{height:min(58vh,440px);border-radius:6px;background:var(--water);overflow:hidden;z-index:1;border:1px solid var(--brass);box-shadow:0 0 0 4px var(--card),0 0 0 5px var(--line)}
@@ -125,7 +126,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <body>
 <header>
   <div class="hrow">
-    <h1>Golden Gate Ferry</h1>
+    <h1 id="op">Golden Gate Ferry</h1>
     <button id="refresh" class="refresh" title="Refresh now"><svg class="ri" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg><span class="rt"><span class="rw">Updated </span><span id="updated" class="num">…</span></span></button>
   </div>
   <nav class="routes" id="routes" aria-label="Route"></nav>
@@ -135,13 +136,13 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <nav class="chips" id="chips" aria-label="Status"></nav>
 <main>
   <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div></section>
-  <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of Golden Gate Ferry vessel positions"></div><ul class="vlist" id="vlist"></ul></section>
-  <section id="alerts" class="wide"><h2>Golden Gate Ferry alerts <small id="aage"></small></h2><div id="alist"></div></section>
+  <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of ferry positions"></div><ul class="vlist" id="vlist"></ul></section>
+  <section id="alerts" class="wide"><h2><span><span id="aop">Golden Gate Ferry</span> alerts</span> <small id="aage"></small></h2><div id="alist"></div></section>
   <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
 </main>
 <footer>
-  Schedule, predictions and alerts: 511 SF Bay. More ferry alerts: <a href="https://www.goldengate.org/service-alerts/">goldengate.org</a>. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
-  Not affiliated with Golden Gate Ferry. Check the <a href="https://www.goldengate.org/ferry/schedules-maps/">official schedule</a> before you travel.
+  Schedule, predictions and alerts: 511 SF Bay. More Golden Gate alerts: <a href="https://www.goldengate.org/service-alerts/">goldengate.org</a>. Vessel positions: <span id="fprov">AIS</span>. Marine advisories: National Weather Service zone <span id="fz">PZZ530</span>.
+  Not affiliated with Golden Gate Ferry or San Francisco Bay Ferry. Check the official <a href="https://www.goldengate.org/ferry/schedules-maps/">Golden Gate</a> or <a href="https://sfbayferry.com/">SF Bay Ferry</a> schedule before you travel.
   <div class="byline"><a class="hp" href="https://happypath.world"><img src="/happy-path-logo.png" alt="" width="48" height="48" loading="lazy">By Happy Path</a><span aria-hidden="true">·</span><a href="mailto:hello@happypath.world">Help</a></div>
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
@@ -214,7 +215,7 @@ function holdVessels(v) {
   const fresh = v.vessels || [];
   const have = new Set(fresh.map((b) => b.mmsi));
   const runs = new Set(fresh.flatMap((b) => [b.trip?.tripId, b.next?.tripId]).filter(Boolean));
-  const held = prev.filter((b) => b.time && !have.has(b.mmsi) && Date.now() - Date.parse(b.time) < HOLD_MIN * 60000
+  const held = prev.filter((b) => b.time && !b.via && b.source !== "511" && !have.has(b.mmsi) && Date.now() - Date.parse(b.time) < HOLD_MIN * 60000
     && !(b.trip && runs.has(b.trip.tripId)) && !(b.next && runs.has(b.next.tripId))).map((b) => ({ ...b, held: true }));
   const vessels = [...fresh, ...held];
   store.set("vessels", JSON.stringify(vessels));
@@ -235,7 +236,7 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"],
     try { v = await api(p, fresh); } catch { failed.push(p); return; }
     if (p === "schedule") state.schedule = v;
     if (p === "live") state.live = v.predictions || [];
-    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [], state.buses = v.buses || {};
+    if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [], state.buses = v.buses || {}, state.changes = v.changes || {};
     if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
     if (p === "vessels") { state.vessels = holdVessels(v); if (v.degraded) failed.push(p); }
     if (state.schedule) render();
@@ -258,9 +259,12 @@ function currentRoute() {
 }
 
 // "Larkspur - San Francisco Ferry" -> "Larkspur"; the commuter routes lead.
-const routeName = (r) => r.name.replace(/\s*-\s*San Francisco.*$/i, "").replace(/\s*Ferry$/i, "");
+const routeName = (r) => r.name.replace(/\s*-\s*San Francisco.*$/i, "").replace(/\s*Ferry$/i, "").replace(/^Oakland Alameda Water Shuttle$/i, "Water Shuttle");
 const ROUTE_ORDER = [/^Larkspur/i, /^Sausalito/i, /^Tiburon/i];
-const routeRank = (r) => { const i = ROUTE_ORDER.findIndex((re) => re.test(routeName(r))); return i < 0 ? 9 : i; };
+// Operators in the order the server lists them (Golden Gate, then SF Bay Ferry).
+const opRank = (r) => Math.max(0, [...new Set((state.schedule?.routes || []).map((x) => x.operator))].indexOf(r.operator));
+const routeRank = (r) => { const i = ROUTE_ORDER.findIndex((re) => re.test(routeName(r))); return opRank(r) * 10 + (i < 0 ? 9 : i); };
+const opName = (r) => r?.operatorName || "Golden Gate Ferry";
 // Live boats working the selected route: their current or next run is one of its trips.
 function routeBoats() {
   const r = currentRoute();
@@ -269,23 +273,35 @@ function routeBoats() {
   if (state.vessels?.provider === "sample") return vs.slice(); // sample boats aren't matched to runs
   // Boats on its sailings, boats last seen on it, and boats we can't place on any route (always shown,
   // so every boat's last report is somewhere on the board).
-  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId) || (!v.trip && !v.next && (!v.lastRoute || v.lastRoute === r?.id)));
+  // ...and the boat due to work its next departures while still on another route (SF Bay Ferry's
+  // boats move between routes through the day).
+  const n = nowMin(), fc = forecasts();
+  for (const d of r?.directions || []) for (const t of d.trips) { const b = t.dep >= n - 10 && t.dep <= n + 90 && fc.get(t.tripId)?.boat; if (b?.next) ids.add(b.next.tripId); }
+  const mine = (v) => !v.operator || !r?.operator || v.operator === r.operator; // not the other operator's spare boats
+  // An operator-reported boat on no sailing (SF Bay Ferry's, tied up for the day or at its yard)
+  // shows on the routes that call at the terminal it is nearest, not on all of that operator's.
+  const here = (v) => !v.via || !r || terminalsOf(r).includes(v.nearest?.terminal);
+  return vs.filter((v) => ids.has(v.trip?.tripId) || ids.has(v.next?.tripId) || (!v.trip && !v.next && mine(v) && here(v) && (!v.lastRoute || v.lastRoute === r?.id)));
 }
 const sortedRoutes = (rs) => rs.slice().sort((a, b) => routeRank(a) - routeRank(b) || routeName(a).localeCompare(routeName(b)));
 
 function renderHeader() {
   const rs = state.schedule?.routes || [];
   const route = currentRoute();
-  $("routes").innerHTML = sortedRoutes(rs).map((r) => `<button type="button" data-route="${esc(r.id)}" aria-pressed="${r === route}">${esc(routeName(r))}</button>`).join("");
-  const dirs = route?.directions || [];
+  $("routes").innerHTML = sortedRoutes(rs).map((r, i, a) => `${i && a[i - 1].operator !== r.operator ? `<span class="rsep" aria-hidden="true"></span>` : ""}<button type="button" data-route="${esc(r.id)}" aria-pressed="${r === route}">${esc(routeName(r))}</button>`).join("");
+  $("op").textContent = $("aop").textContent = opName(route);
+  if (route && state.shownRoute !== route.id) { state.shownRoute = route.id; $("routes").querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }); }
+  // Each way of a terminal pair side by side (a route can link more than two terminals).
+  const all = route?.directions || [], pairOf = (d) => [d.from, d.to].sort().join("|");
+  const dirs = [...new Set(all.map(pairOf))].flatMap((k) => all.filter((d) => pairOf(d) === k));
   if (!dirs.some((d) => dirKey(d) === state.dir)) {
     const morning = nowMin() < 720;
     const pick = dirs.find((d) => !/^san francisco/i.test(short(d.from)) === morning) || dirs[0]; // into SF in the morning
     state.dir = pick && dirKey(pick);
   }
-  $("dirs").innerHTML = dirs.slice(0, 2).map((d) => `<button type="button" data-from="${esc(dirKey(d))}" aria-pressed="${dirKey(d) === state.dir}">${esc(short(d.from))} → ${esc(short(d.to))}</button>`).join("");
+  $("dirs").innerHTML = dirs.map((d) => `<button type="button" data-from="${esc(dirKey(d))}" aria-pressed="${dirKey(d) === state.dir}">${esc(short(d.from))} → ${esc(short(d.to))}</button>`).join("");
   $("dirs").hidden = dirs.length < 2;
-  document.title = route ? `${routeName(route)} ferry` : "GG Ferry Board";
+  document.title = route ? `San Francisco Ferry: ${routeName(route)}` : "San Francisco Ferry";
 }
 
 // ---------- live boats (server matches each to its trip: see trackVessels in functions/lib.js) ----------
@@ -353,7 +369,7 @@ function forecasts() {
   const byBlock = {};
   const seen = new Set();
   for (const r of state.schedule?.routes || []) for (const d of r.directions) for (const t of d.trips) {
-    if (!t.block || seen.has(t.tripId)) continue;
+    if (!t.block || t.through || seen.has(t.tripId)) continue; // a through leg spans two trips: not the trip itself
     seen.add(t.tripId);
     const tm = t.full?.times; // whole-trip times for legs of multi-stop trips
     (byBlock[t.block] ||= []).push({ tripId: t.tripId, dep: tm ? tm[0][1] : t.dep, arr: tm ? tm[tm.length - 1][0] : t.arr });
@@ -380,19 +396,36 @@ function forecasts() {
 
 // Sailings Golden Gate has replaced with buses, as its rider alerts list them (server reads them;
 // nothing here is guessed). ymd: the service day shown, default today.
-const busFor = (t, ymd) => state.buses?.[ymd || state.schedule?.serviceDate]?.[t.tripId] || null;
+const rowKey = (t) => `${t.tripId}|${t.dep}|${t.stops.at(-1)}`; // as the server's sailingRowKey
+const busFor = (t, ymd) => state.buses?.[ymd || state.schedule?.serviceDate]?.[rowKey(t)] || null;
+// Sailings its rider alerts cancel, or give another time for.
+const chgFor = (t, ymd) => state.changes?.[ymd || state.schedule?.serviceDate]?.[rowKey(t)] || null;
+const cancelled = (t, ymd) => chgFor(t, ymd)?.mode === "cancelled";
+const tm12 = (m) => `${fmtMin(m)} ${ampm(m)}`;
+const alertLink = (x) => (x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">rider alert</a>` : "rider alert");
+// When the bus leaves, if that isn't the ferry's time.
+const busDep = (t, b) => (b && b.dep != null ? b.dep : t.dep);
+function chgLine(c) {
+  if (c.mode === "cancelled") return `<span class="late">Cancelled by Golden Gate</span> · ${alertLink(c)}`;
+  const bits = [c.dep !== c.sched ? `leaves ${tm12(c.dep)}, not ${tm12(c.sched)}` : "", c.arr != null ? `arrives ${tm12(c.arr)}` : ""].filter(Boolean);
+  return `<span class="late">Changed by Golden Gate: ${bits.join(", ")}</span> · ${alertLink(c)}`;
+}
+const cancelledRow = (t, c, cls = "") => `<li class="dep off${cls}">
+      <div class="t num" style="text-decoration:line-through">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
+      <div class="mid"><div class="exp">${chgLine(c)}</div>to ${esc(short(t.stops.at(-1)))}</div>
+      <div class="st"></div></li>`;
 const busBadge = `<span class="busb">Bus</span>`;
 function busLine(b) {
-  const bits = [b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
+  const bits = [b.sched != null && b.dep !== b.sched ? `leaves ${tm12(b.dep)} (the ferry's time was ${tm12(b.sched)})` : "", b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
   return bits.join(" · ");
 }
 function predictionFor(trip, dir) {
   if (busFor(trip)) return null; // a bus: no boat to track
-  const ps = state.live.filter((p) => p.tripId === trip.tripId);
-  const p = ps.find((x) => x.stopId === (trip.fromStop || dir.fromStop)) || ps[0];
-  if (!p) {
-    // No 511 prediction (GF publishes none): estimate from the live boats.
-    const f = forecasts().get(trip.tripId);
+  // 511's prediction for the rider's own stop (SF Bay Ferry publishes them; Golden Gate doesn't).
+  const p = state.live.find((x) => x.tripId === trip.tripId && (x.delay != null || x.stopId === (trip.fromStop || dir.fromStop)));
+  const f = forecasts().get(trip.tripId);
+  if (!p || f?.underway) {
+    // None, or the boat is already on this trip: go by the live boats.
     if (!f || !f.underway) return f || null;
     // The boat is on this trip already. If it hasn't reached the rider's stop yet, estimate its
     // departure from there; otherwise the rider's leg is under way.
@@ -405,34 +438,36 @@ function predictionFor(trip, dir) {
     }
     return { ...f, arrDelay };
   }
-  if (p.delay != null) return { delay: p.delay };
-  if (!p.expectedDep) return null;
+  const who = f ? { boat: f.boat, role: f.role } : {}; // the boat, when the live boats say which
+  if (p.delay != null) return { delay: p.delay, ...who };
+  if (!p.expectedDep) return f || null;
   const exp = isoToMin(p.expectedDep);
   const aimed = p.aimedDep ? isoToMin(p.aimedDep) : trip.dep % 1440;
-  return { delay: ((exp - aimed + 2160) % 1440) - 720 };
+  return { delay: ((exp - aimed + 2160) % 1440) - 720, ...who };
 }
 
 function renderBoard() {
   const route = currentRoute();
   const dir = route?.directions.find((d) => dirKey(d) === state.dir);
   state.nextBoat = null; // the next boat's departure, for the gate label on the map
-  $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips` : "";
+  $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips${route.carried ? ` · timetable published to ${carriedDay(route)}` : ""}` : "";
   if (!dir) { $("board").innerHTML = `<li class="empty">${state.schedule ? "No sailings scheduled today on this route." : "Loading the schedule…"}</li>`; $("earlier").innerHTML = ""; return; }
   const n = nowMin();
-  const alertForRoute = state.alerts.some((a) => (a.informed || []).some((i) => i.route === route.id));
+  const alertForRoute = routeAlerts(route).some((a) => (a.informed || []).some((i) => i.route === route.id));
   const rows = dir.trips.map((t) => {
-    const p = predictionFor(t, dir);
-    const eff = t.dep + (p ? p.delay : 0);
+    const off = cancelled(t), bus = busFor(t);
+    const p = off ? null : predictionFor(t, dir);
+    const eff = bus ? busDep(t, bus) : t.dep + (p ? p.delay : 0);
     const underway = !!p?.underway; // left, and a live boat shows it still on its way
     // With no live data, a sailing isn't taken to have gone the minute its time passes: boats run a
     // few minutes late and the feed often loses them at the dock. Keep it for NO_DATA_GRACE_MIN
     // rather than skip to the next one (a late 8:15 shown as gone made 10:55 look like the next boat).
-    return { t, p, eff, underway, gone: !underway && (p ? eff < n - 1 : t.dep < n - NO_DATA_GRACE_MIN) };
+    return { t, p, eff, underway, off, gone: !underway && (p || off ? eff < n - 1 : eff < n - NO_DATA_GRACE_MIN) };
   });
   const onWater = rows.filter((r) => r.underway);
   const upcoming = rows.filter((r) => !r.gone && !r.underway), past = rows.filter((r) => r.gone);
   // Once today's last boat has gone (and arrived), lead with tomorrow (unless the rider picked Today).
-  const todayDone = !upcoming.length && !onWater.length;
+  const todayDone = !upcoming.some((r) => !r.off) && !onWater.length;
   const showTomorrow = state.day === "tomorrow" || (state.day !== "today" && todayDone);
   state.showingTomorrow = showTomorrow;
   $("daytog").innerHTML = `<button type="button" data-day="today" aria-pressed="${!showTomorrow}">Today${todayDone ? " · done" : ""}</button><button type="button" data-day="tomorrow" aria-pressed="${showTomorrow}">Tomorrow</button>`;
@@ -469,37 +504,38 @@ function renderBoard() {
       <div class="st"><span class="in">Under way</span><span class="sub">${esc(isStale(b) ? lastReported(b) : `fix ${ago(b.time)}`)}</span></div></li>`;
   };
   const row = (r) => {
-    const { t, p } = r, v = vessel(r), bus = busFor(t);
+    const { t, p } = r, v = vessel(r), bus = busFor(t), c = chgFor(t);
+    if (r.off) return cancelledRow(t, c, r.gone ? " gone" : "");
     if (bus) return `<li class="dep bus${r.gone ? " gone" : ""}">
-      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${where(t)}${busLine(bus) ? ` · ${busLine(bus)}` : ""}</div>
+      <div class="t num">${fmtMin(busDep(t, bus))}<small>${ampm(busDep(t, bus))}</small></div>
+      <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${esc(short(t.stops.at(-1)))}${busLine(bus) ? ` · ${busLine(bus)}` : ""}</div>
       <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
     return `<li class="dep${r.gone ? " gone" : ""}">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t, p?.boat)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span>${arrGate(t)?.was ? ` at ${gateHtml(arrGate(t))}` : ""}</div>
+      <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t, p?.boat)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span>${arrGate(t)?.was ? ` at ${gateHtml(arrGate(t))}` : ""}${c ? `<span class="boat chg">${chgLine(c)}</span>` : ""}</div>
       <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
   };
   const earlierHtml = past.length ? `<details class="earlier"><summary>Earlier today (${past.length})</summary><ol class="board">${past.map(row).join("")}</ol></details>` : "";
   if (showTomorrow) return renderTomorrow(route, todayDone, earlierHtml);
-  const first = upcoming[0];
-  const firstBus = first && busFor(first.t);
+  const first = upcoming.find((r) => !r.off), later = upcoming.filter((r) => r !== first);
+  const firstBus = first && busFor(first.t), firstChg = first && chgFor(first.t);
   if (first && !firstBus) state.nextBoat = { trip: first.t, from: dir.from, gate: depGate(first.t, first.p?.boat) };
-  const nextFerry = firstBus && upcoming.find((r) => !busFor(r.t));
+  const nextFerry = firstBus && upcoming.find((r) => !r.off && !busFor(r.t));
   const card = firstBus ? `<div class="nextcard" aria-live="polite">
       <div class="lbl">Next departure from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
       <dl>
-        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small></dd>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(busDep(first.t, firstBus))}<small>${ampm(busDep(first.t, firstBus))}</small></dd>
         <dt>Vessel</dt><dd><span class="late">${busBadge}Golden Gate bus, not a ferry</span><span class="sub">Golden Gate has replaced this sailing with a bus${busLine(firstBus) ? `: ${busLine(firstBus)}` : "."}</span></dd>
         <dt>Leaves</dt><dd>${inTxt(first).replace(/^in /, "in ")}${nextFerry ? `<span class="sub">Next ferry: ${fmtMin(nextFerry.t.dep)} ${ampm(nextFerry.t.dep)}</span>` : ""}</dd>
       </dl></div>` : first ? `<div class="nextcard" aria-live="polite">
       <div class="lbl">Next boat from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
       <dl>
-        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from ${gateHtml(depGate(first.t, first.p?.boat), true)}</span>` : ""}</dd>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from ${gateHtml(depGate(first.t, first.p?.boat), true)}</span>` : ""}${firstChg ? `<span class="sub">${chgLine(firstChg)}</span>` : ""}</dd>
         <dt>Expected</dt><dd>${expected(first)}<span class="sub">${inTxt(first) === "Due" ? "Was due to leave" : `Leaves ${inTxt(first)}`} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";
-  $("board").innerHTML = liveHtml + (first ? `<li>${card}</li>` + (upcoming.length > 1 ? `<li><h3 class="later">Later today</h3></li>` + upcoming.slice(1).map(row).join("") : "")
+  $("board").innerHTML = liveHtml + (first ? `<li>${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
     : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
 }
@@ -518,34 +554,38 @@ function renderTomorrow(route, todayDone, earlierHtml) {
     $("board").innerHTML = `<li class="empty">${todayDone ? "No more sailings today. " : ""}No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
     return;
   }
-  const f = d.trips[0];
-  const bus = (t) => busFor(t, tm.serviceDate);
+  const bus = (t) => busFor(t, tm.serviceDate), chg = (t) => chgFor(t, tm.serviceDate);
+  // Tomorrow has no live times, so a sailing Golden Gate has retimed is listed at its stated times.
+  const depOf = (t) => (bus(t) ? busDep(t, bus(t)) : chg(t)?.mode === "ferry" ? chg(t).dep : t.dep), arrOf = (t) => (chg(t)?.mode === "ferry" && chg(t).arr != null ? chg(t).arr : t.arr);
+  const f = d.trips.find((t) => !cancelled(t, tm.serviceDate)) || d.trips[0], rest = d.trips.filter((t) => t !== f);
   const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
   const card = `<div class="nextcard">
       <div class="lbl">${todayDone ? "No more sailings today. " : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
       <dl>
-        <dt>Scheduled</dt><dd class="big num">${fmtMin(f.dep)}<small>${ampm(f.dep)}</small>${f.gate && !bus(f) ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}</dd>
-        <dt>Arrives</dt><dd>${fmtMin(f.arr)} ${ampm(f.arr)}<span class="sub">at ${where(f)}</span></dd>
+        <dt>Scheduled</dt><dd class="big num">${fmtMin(depOf(f))}<small>${ampm(depOf(f))}</small>${f.gate && !bus(f) ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}${chg(f) ? `<span class="sub">${chgLine(chg(f))}</span>` : ""}</dd>
+        <dt>Arrives</dt><dd>${bus(f) ? (bus(f).maxMin ? `by ${tm12(busDep(f, bus(f)) + bus(f).maxMin)}` : "Not given") : tm12(arrOf(f))}<span class="sub">at ${where(f)}</span></dd>
         <dt>Vessel</dt><dd>${bus(f) ? `<span class="late">${busBadge}Golden Gate bus, not a ferry</span><span class="sub">${busLine(bus(f)) || "Golden Gate has replaced this sailing with a bus."}</span>` : `<span class="mute">Shown once the boats are out ${esc(day.split(",")[0])} morning</span>`}</dd>
       </dl></div>`;
-  const row = (t) => bus(t) ? `<li class="dep bus">
-      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${where(t)}${busLine(bus(t)) ? ` · ${busLine(bus(t))}` : ""}</div>
+  const row = (t) => cancelled(t, tm.serviceDate) ? cancelledRow(t, chg(t)) : bus(t) ? `<li class="dep bus">
+      <div class="t num">${fmtMin(busDep(t, bus(t)))}<small>${ampm(busDep(t, bus(t)))}</small></div>
+      <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${esc(short(t.stops.at(-1)))}${busLine(bus(t)) ? ` · ${busLine(bus(t))}` : ""}</div>
       <div class="st"></div></li>` : `<li class="dep">
-      <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp"><span class="mute">Scheduled</span></div>${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr)}</span></div>
+      <div class="t num">${fmtMin(depOf(t))}<small>${ampm(depOf(t))}</small></div>
+      <div class="mid"><div class="exp"><span class="mute">Scheduled</span></div>${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(arrOf(t))}</span>${chg(t) ? `<span class="boat chg">${chgLine(chg(t))}</span>` : ""}</div>
       <div class="st"></div></li>`;
-  $("board").innerHTML = `<li>${card}</li>` + (d.trips.length > 1 ? `<li><h3 class="later">Later ${esc(day.split(",")[0])}</h3></li>` + d.trips.slice(1).map(row).join("") : "");
+  $("board").innerHTML = `<li>${card}</li>` + (rest.length ? `<li><h3 class="later">${rest.some((t) => t.dep < f.dep) ? "Other" : "Later"} ${esc(day.split(",")[0])}</h3></li>` + rest.map(row).join("") : "");
 }
 
 function renderChips() {
   const route = currentRoute();
-  const hits = state.alerts.filter((a) => !route || !(a.informed || []).length || (a.informed || []).some((i) => i.route === route.id || (!i.route && !i.stop)));
-  const marine = (state.marine?.alerts || []).filter(advisoryHitsShownDay);
+  const mine = routeAlerts(route);
+  const marine = routeAdvisories(route).filter(advisoryHitsShownDay);
   const sca = marine.filter((m) => m.smallCraft);
   const other = marine.filter((m) => !m.smallCraft);
   const c = [];
-  c.push(state.alerts.length ? `<a class="chip${hits.length ? " warn" : ""}" href="#alerts">${state.alerts.length} ferry alert${state.alerts.length > 1 ? "s" : ""}</a>` : `<a class="chip" href="#alerts"><span class="dot"></span>No ferry alerts</a>`);
+  // The operator's published timetable has run out; the server carries its last week forward.
+  if (route?.carried) c.push(`<a class="chip warn" href="#departures" title="${esc(opName(route))} has not published a timetable past ${esc(carriedDay(route))}. These are the sailings of its last published week; check with the operator.">Timetable ended ${esc(carriedDay(route))} · showing its last week</a>`);
+  c.push(mine.length ? `<a class="chip warn" href="#alerts">${mine.length} ferry alert${mine.length > 1 ? "s" : ""}</a>` : `<a class="chip" href="#alerts"><span class="dot"></span>No ferry alerts</a>`);
   if (sca.length) c.push(`<a class="chip warn" href="#marine">Small Craft Advisory</a>`);
   other.forEach((m) => c.push(`<a class="chip warn" href="#marine">${esc(m.event)}</a>`));
   if (state.marine && !marine.length) c.push(`<a class="chip" href="#marine"><span class="dot"></span>No marine advisories ${state.showingTomorrow ? "tomorrow" : "during sailings"}</a>`);
@@ -555,17 +595,43 @@ function renderChips() {
   $("chips").innerHTML = c.join("");
 }
 
+const carriedDay = (r) => new Date(Date.UTC(+r.carried.slice(0, 4), +r.carried.slice(4, 6) - 1, +r.carried.slice(6, 8), 12)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+// The alerts of the operator whose route is shown.
+const opAlerts = (route) => state.alerts.filter((a) => !a.operator || !route?.operator || a.operator === route.operator);
+// Of those, the ones for this route: it is named by the alert, or the alert names no route and its
+// text doesn't single out terminals this route never calls at ("LARKSPUR PARKING LIMITED").
+const terminalsOf = (r) => [...new Set(r.directions.flatMap((d) => [d.from, d.to]))];
+const termWords = (t) => [t, t.replace(/^Alameda (?=\S+ ?\S*$)/, "")].flatMap((w) => [w, w.replace(/\bSt$/, "Street")]).filter((w, i, all) => w.length > 3 && all.indexOf(w) === i);
+function routeAlerts(route) {
+  const list = opAlerts(route);
+  if (!route) return list;
+  const mine = terminalsOf(route);
+  // Longest names first, so "South San Francisco" isn't read as "San Francisco".
+  const names = (state.schedule?.routes || []).filter((r) => r.operator === route.operator).flatMap((r) => terminalsOf(r).flatMap((t) => termWords(t).map((w) => [w.toLowerCase(), t])))
+    .sort((a, b) => b[0].length - a[0].length);
+  return list.filter((a) => {
+    const routes = (a.informed || []).map((i) => i.route).filter(Boolean);
+    if (routes.length) return routes.includes(route.id);
+    let text = ` ${a.header || ""} ${a.description || ""} `.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+    const named = new Set();
+    for (const [w, t] of names) { const k = ` ${w.replace(/[^a-z0-9]+/g, " ")} `; if (text.includes(k)) { named.add(t); text = text.split(k).join(" | "); } }
+    return !named.size || mine.some((t) => named.has(t));
+  });
+}
+// NWS advisories for the waters the route crosses (north or south of the Bay Bridge).
+const routeAdvisories = (route) => (state.marine?.alerts || []).filter((a) => !a.zones?.length || !route?.marineZones?.length || a.zones.some((z) => route.marineZones.includes(z)));
 function renderAlerts() {
   const route = currentRoute();
+  const list = routeAlerts(route);
   $("aage").textContent = state.alertsAt ? `checked ${ago(state.alertsAt)}` : "";
-  $("alist").innerHTML = state.alerts.length ? state.alerts.map((a) => {
+  $("alist").innerHTML = list.length ? list.map((a) => {
     const hit = route && (a.informed || []).some((i) => i.route === route.id);
     const until = (a.periods || []).map((p) => p.end).filter(Boolean).sort()[0];
     return `<article class="alert${hit ? " hit" : ""}"><h3>${esc(a.header || "Service alert")}</h3>
       ${until || a.source ? `<div class="meta">${[until ? `Until ${esc(clock(new Date(until * 1000).toISOString()))}` : "", a.source ? `From ${esc(a.source)}` : ""].filter(Boolean).join(" · ")}</div>` : ""}
       ${a.description && a.description !== a.header ? `<p>${esc(a.description)}</p>` : ""}
       ${a.url ? `<p><a href="${esc(a.url)}">More information</a></p>` : ""}</article>`;
-  }).join("") : `<div class="empty">No active Golden Gate Ferry alerts.</div>`;
+  }).join("") : `<div class="empty">No active alerts for ${esc(route ? routeName(route) : opName(route))}.</div>`;
 }
 
 // ---------- marine advisories vs sailing hours ----------
@@ -592,8 +658,9 @@ const advisoryHitsShownDay = (a) => { const d = advisoryDays(a); return state.sh
 function renderMarine() {
   const m = state.marine;
   $("mage").textContent = state.marineAt ? `checked ${ago(state.marineAt)}` : "";
-  $("fz").textContent = (m?.zones || ["PZZ530"]).join(", ");
-  const list = m?.alerts || [];
+  const zones = currentRoute()?.marineZones || m?.zones || ["PZZ530"];
+  $("fz").textContent = zones.join(", ");
+  const list = routeAdvisories(currentRoute());
   // Only advisories that overlap the sailings of the day shown on the board (Today or Tomorrow).
   const dayName = state.showingTomorrow ? `${advisoryDays({}).tomorrowName}'s` : "today's";
   const card = (a) => {
@@ -605,7 +672,7 @@ function renderMarine() {
   const body = (a) => `${a.headline ? `<p>${esc(a.headline)}</p>` : ""}
       ${a.description || a.instruction ? `<details><summary>Full text</summary><p>${esc(a.description || "")}${a.instruction ? "\n\n" + esc(a.instruction) : ""}</p></details>` : ""}</article>`;
   $("mlist").innerHTML = !m ? `<div class="empty">Loading NWS marine alerts…</div>`
-    : relevant.length ? relevant.map((a) => card(a) + body(a)).join("") : `<div class="empty">No small craft advisories or other marine alerts during ${esc(dayName)} sailings. <a href="https://forecast.weather.gov/shmrn.php?mz=pzz530">Bay forecast</a></div>`;
+    : relevant.length ? relevant.map((a) => card(a) + body(a)).join("") : `<div class="empty">No small craft advisories or other marine alerts during ${esc(dayName)} sailings. <a href="https://forecast.weather.gov/shmrn.php?mz=${esc(zones[0].toLowerCase())}">Bay forecast</a></div>`;
 }
 
 // ---------- map ----------
@@ -627,7 +694,12 @@ function initMap() {
 }
 // Draw the selected route's real track (GTFS shape) and its terminals, and zoom to fit.
 let routeLayer, drawnRoute = null;
-const terminalOf = (n) => TERMINALS.find((t) => (short(n) === "San Francisco" ? t.name === "SF Ferry Building" : t.name === short(n)));
+const terminalOf = (n) => {
+  const known = TERMINALS.find((t) => (short(n) === "San Francisco" ? t.name === "SF Ferry Building" : t.name === short(n)));
+  const at = state.schedule?.terminals?.[n]; // the server's, for terminals not listed above
+  return known || (at ? (termCache[n] ||= { name: short(n), ll: at }) : undefined);
+};
+const termCache = {};
 function drawRoute(route) {
   if (!map || !route || drawnRoute === route.id + state.schedule?.serviceDate) return;
   drawnRoute = route.id + state.schedule?.serviceDate;
@@ -652,7 +724,7 @@ function drawGate() {
   L.marker(tm.ll, { icon: L.divIcon({ className: "", html: `<span class="gatemk">${label} · ${fmtMin(nb.trip.dep)} ${ampm(nb.trip.dep)}</span>`, iconSize: [0, 0] }), interactive: false, zIndexOffset: 500 }).addTo(gateLayer);
 }
 function boatIcon(v) {
-  const moving = (v.sog || 0) > 1;
+  const moving = v.sog != null ? v.sog > 1 : v.state === "underway"; // 511 boats report no speed
   const rot = v.heading ?? v.cog ?? 0;
   const shape = moving ? `<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange);stroke:var(--bg)" stroke-width="1.5"/>` : `<circle cx="10" cy="10" r="6" style="fill:var(--band);stroke:var(--brass)" stroke-width="2"/>`;
   return L.divIcon({ className: "", iconSize: [20, 20], iconAnchor: [10, 10],
@@ -672,7 +744,7 @@ function boatDetails(v, linkName) {
   const legs = (t) => esc((t.stops?.length > 2 ? t.stops : [t.from, t.to]).map(short).join(" → "));
   if (v.trip) runs.push(`On the <b>${fmtMin(v.trip.dep)} ${ampm(v.trip.dep)}</b> ${legs(v.trip)} (due ${fmtMin(v.trip.arr)} scheduled)`);
   if (v.next) runs.push(`Next: <b>${fmtMin(v.next.dep)} ${ampm(v.next.dep)}</b> ${legs(v.next)}${v.next.gate ? ` · ${gateHtml(gateInfo(v.next.gate, v.next.from, v, true))}` : ""}, ${v.next.depDelay >= 2 ? `leaving ~${fmtMin(v.next.estDep)} (${v.next.depDelay} min late)` : "on time"}`);
-  const raw = [v.sog != null ? `${v.sog.toFixed(1)} kn` : null, v.cog != null ? `course ${Math.round(v.cog)}°` : null, v.heading != null ? `heading ${Math.round(v.heading)}°` : null, ll(v), isStale(v) ? `${lastReported(v)} (${ago(v.time)})` : `fix ${ago(v.time)}`].filter(Boolean).join(" · ");
+  const raw = [v.sog != null ? `${v.sog.toFixed(1)} kn` : null, v.cog != null && v.source !== "511" ? `course ${Math.round(v.cog)}°` : null, v.heading != null && v.source !== "511" ? `heading ${Math.round(v.heading)}°` : null, ll(v), isStale(v) ? `${lastReported(v)} (${ago(v.time)})` : `fix ${ago(v.time)}`].filter(Boolean).join(" · ");
   const name = linkName ? `<a class="nm boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>` : `<span class="nm">${esc(v.name)}</span>`;
   return `<div class="nm">${name}${nav ? `<small>${esc(nav)}</small>` : ""}</div>
     <div class="sub"><b>${esc(boatWhere(v).replace(/^./, (c) => c.toUpperCase()))}</b></div>
@@ -681,9 +753,15 @@ function boatDetails(v, linkName) {
 }
 function renderVessels() {
   const vd = state.vessels;
-  const vs = routeBoats().sort((a, b) => isStale(a) - isStale(b) || (b.sog || 0) - (a.sog || 0)); // live boats first
-  $("vprov").textContent = (vd?.provider ? `via ${vd.provider}` : "") + (vd?.held ? ` · ${vd.held} from last known position` : "");
-  $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? vd.provider : "AIS";
+  const vs = routeBoats().sort((a, b) => isStale(a) - isStale(b) || (b.state === "underway") - (a.state === "underway") || (b.sog || 0) - (a.sog || 0)); // live boats first
+  // Golden Gate's boats come from AIS; SF Bay Ferry reports its own (its feed, or 511's copy of it).
+  // Some of those may show a fresher AIS position.
+  const feedName = (x) => (x === "Swiftly" ? "SF Bay Ferry" : x);
+  const fed = vs.filter((v) => v.via), mixed = fed.find((v) => v.source !== v.via);
+  const ownFeed = vs.length ? fed.length === vs.length && !mixed : !!vd?.also && opRank(currentRoute() || {}) > 0;
+  const prov = ownFeed ? feedName(fed[0]?.via || vd.also) : mixed ? `${feedName(mixed.via)} and ${mixed.source}` : vd?.provider;
+  $("vprov").textContent = (prov ? `via ${prov}` : "") + (vd?.held ? ` · ${vd.held} from last known position` : "");
+  $("fprov").textContent = vd?.provider && vd.provider !== "sample" ? [vd.provider, vd.also && feedName(vd.also)].filter(Boolean).join(" and ") : "AIS";
   initMap();
   drawRoute(currentRoute());
   drawGate();
@@ -696,7 +774,7 @@ function renderVessels() {
     const moving = v.state === "underway";
     return `<li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${moving ? '<path d="M10 1 L17 19 L10 15 L3 19 Z" style="fill:var(--orange)"/>' : '<circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="3"/>'}</svg>
       <div>${boatDetails(v, true)}</div></li>`;
-  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries have reported a position in the last few hours.</span></li>`;
+  }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries ${ownFeed ? "are reporting a position right now" : "have reported a position in the last few hours"}.</span></li>`;
 }
 
 function render() {

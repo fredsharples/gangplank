@@ -56,6 +56,7 @@ jobs:
         working-directory: functions
         env:
           GG_OPERATOR_ID: ${{ vars.GG_OPERATOR_ID }}
+          SB_OPERATOR_ID: ${{ vars.SB_OPERATOR_ID }}
           MARINE_ZONES: ${{ vars.MARINE_ZONES }}
           GG_MMSIS: ${{ vars.GG_MMSIS }}
           VESSEL_TTL_SECONDS: ${{ vars.VESSEL_TTL_SECONDS }}
@@ -64,7 +65,7 @@ jobs:
           EMPTY_HOPS: ${{ vars.EMPTY_HOPS }}
         run: |
           cp .env.example .env
-          for k in GG_OPERATOR_ID MARINE_ZONES GG_MMSIS VESSEL_TTL_SECONDS NWS_CONTACT GATE_OVERRIDES EMPTY_HOPS; do
+          for k in GG_OPERATOR_ID SB_OPERATOR_ID MARINE_ZONES GG_MMSIS VESSEL_TTL_SECONDS NWS_CONTACT GATE_OVERRIDES EMPTY_HOPS; do
             v="${!k}"
             [ -n "$v" ] || continue
             grep -v "^$k=" .env > .env.tmp && mv .env.tmp .env
