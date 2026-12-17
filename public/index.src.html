@@ -425,7 +425,7 @@ function chgLine(c) {
   const bits = [c.dep !== c.sched ? `leaves ${tm12(c.dep)}, not ${tm12(c.sched)}` : "", c.arr != null ? `arrives ${tm12(c.arr)}` : ""].filter(Boolean);
   return `<span class="late">Changed by Golden Gate: ${bits.join(", ")}</span> · ${alertLink(c)}`;
 }
-const cancelledRow = (t, c, cls = "") => `<li class="dep off${cls}">
+const cancelledRow = (t, c, cls = "") => `<li class="dep off${cls}" data-trip="${esc(t.tripId)}" data-gate="${esc(t.gate || "")}">
       <div class="t num" style="text-decoration:line-through">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
       <div class="mid"><div class="exp">${chgLine(c)}</div>to ${esc(short(t.stops.at(-1)))}</div>
       <div class="st"></div></li>`;
@@ -517,7 +517,7 @@ function renderBoard() {
   // A boat under way: where it is now, the gate it docks at, and its next run.
   const liveRow = (r) => {
     const { t, p } = r, b = p.boat, ag = arrGate(t), nx = b.next;
-    return `<li class="dep live">
+    return `<li class="dep live" data-trip="${esc(t.tripId)}" data-gate="${esc(t.gate || "")}">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
       <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip?.assumed ? `last heard at the dock ${hhmm(b.time)}; assumed to have left on time` : b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
         ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
@@ -527,11 +527,11 @@ function renderBoard() {
   const row = (r) => {
     const { t, p } = r, v = vessel(r), bus = busFor(t), c = chgFor(t);
     if (r.off) return cancelledRow(t, c, r.gone ? " gone" : "");
-    if (bus) return `<li class="dep bus${r.gone ? " gone" : ""}">
+    if (bus) return `<li class="dep bus${r.gone ? " gone" : ""}" data-trip="${esc(t.tripId)}" data-gate="${esc(t.gate || "")}">
       <div class="t num">${fmtMin(busDep(t, bus))}<small>${ampm(busDep(t, bus))}</small></div>
       <div class="mid"><div class="exp">${busBadge}Replaced by Golden Gate bus</div>to ${esc(short(t.stops.at(-1)))}${busLine(bus) ? ` · ${busLine(bus)}` : ""}</div>
       <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
-    return `<li class="dep${r.gone ? " gone" : ""}">
+    return `<li class="dep${r.gone ? " gone" : ""}" data-trip="${esc(t.tripId)}" data-gate="${esc(t.gate || "")}">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
       <div class="mid"><div class="exp">${expected(r)}</div>${v ? `${v} · ` : ""}${gateTxt(t, p?.boat)}to ${where(t)}, arrives <span class="num">${fmtMin(t.arr + (p ? p.arrDelay ?? p.delay : 0))}</span>${arrGate(t)?.was ? ` at ${gateHtml(arrGate(t))}` : ""}${c ? `<span class="boat chg">${chgLine(c)}</span>` : ""}</div>
       <div class="st"><span class="in">${inTxt(r)}</span></div></li>`;
@@ -556,7 +556,7 @@ function renderBoard() {
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";
-  $("board").innerHTML = liveHtml + (first ? `<li>${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
+  $("board").innerHTML = liveHtml + (first ? `<li class="nextrow" data-trip="${esc(first.t.tripId)}" data-gate="${esc(first.t.gate || "")}">${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
     : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
 }

@@ -87,6 +87,21 @@ async function main() {
     if (missed.length) add(missed.length > 4 ? "warn" : "info", `${missed.length} GG sailings today with no boat on record: ${missed.join(", ")}`);
   }
 
+  // --- the page against the data: does each row say what the server knows? ---
+  const ran = vessels?.tripsRun || {};
+  const onBoat = new Map(); // tripId -> live boat assigned to it (Golden Gate's, from AIS)
+  for (const v of vessels?.vessels || []) if (!v.stale && (v.operator || "GF") === "GF") for (const k of ["trip", "next"]) if (v[k]) onBoat.set(v[k].tripId, v.name);
+  const closed = new Set((alerts?.gateNotices || []).filter((n) => !n.operator || n.operator === "GF").flatMap((n) => n.closed));
+  const at = (r) => r.text.slice(0, 7).trim();
+  function checkRow(where, r) {
+    if (r.gone && ran[r.trip] && !r.text.includes(ran[r.trip])) add("error", `${where} ${at(r)}: sailed by ${ran[r.trip]} but the row doesn't say so: "${r.text.slice(0, 90)}"`);
+    const boat = onBoat.get(r.trip);
+    if (!r.gone && boat && !r.text.includes(boat)) add("warn", `${where} ${at(r)}: ${boat} is assigned but the row doesn't name it: "${r.text.slice(0, 90)}"`);
+    if (boat && /no live data/.test(r.text)) add("error", `${where} ${at(r)}: says "no live data" though ${boat} is assigned`);
+    if (!r.gone && !r.live && r.gate && closed.has(r.gate) && !new RegExp(`\\(not ${r.gate}\\)|timetable says ${r.gate}`).test(r.text)) add("error", `${where} ${at(r)}: from closed Gate ${r.gate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
+    if (/\b\d+ min early\b/.test(r.text) && onBoat.has(r.trip)) add("error", `${where} ${at(r)}: a Golden Gate sailing shown early: "${r.text.slice(0, 90)}"`);
+  }
+
   // --- the page itself, on a phone ---
   if (!process.argv.includes("--no-browser")) {
     let chromium;
@@ -111,6 +126,9 @@ async function main() {
           });
           const dir = await p.evaluate((i) => document.querySelectorAll("#dirs button")[i]?.textContent.trim(), d);
           for (const o of out) add("error", `${route} ${dir}: text runs off the screen: "${o}"`);
+          // What each departure row says, against what the server knows about that sailing.
+          const rows = await p.$$eval("[data-trip]", (ls) => ls.map((li) => ({ trip: li.dataset.trip, gate: li.dataset.gate, gone: li.classList.contains("gone"), live: li.classList.contains("live"), text: li.textContent.replace(/\s+/g, " ").trim() })));
+          for (const r of rows) checkRow(`${route} ${dir}`, r);
           const shown = await p.textContent("#board").catch(() => "");
           if (/Loading the schedule/.test(shown)) add("error", `${route} ${dir}: schedule never loaded`);
         }
