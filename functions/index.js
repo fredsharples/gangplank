@@ -234,14 +234,14 @@ const handlers = {
       return { predictions: L.parseStopMonitoring(L.parseJson511(await res.text())) };
     }).catch((err) => ({ predictions: [], stale: true, error: String(err.message || err) }));
     const op2 = OPERATOR2.value().trim();
-    // The second operator's own feed when we have a key for it (two requests each 30 s, against
+    // The second operator's own feed when we have a key for it (two requests each 60 s, against
     // Swiftly's 180 per 15 min); 511's copy of it when we don't, or when that fails or comes back empty.
     const sw = keyOf(SWIFTLY_KEY), agency = SWIFTLY_AGENCY.value().trim();
     const own = async () => {
       if (!op2 || !sw || !agency) return null;
       if (Date.now() < swiftlyPause.until) return null; // backing off after a failure: 511 meanwhile
       try {
-        const r = await cached("liveSwiftly", 30, async () => {
+        const r = await cached("liveSwiftly", 60, async () => {
           const g = (await feed(op2)).data;
           // Two requests, counted against the budget all instances share; over it, 511 instead.
           if (!(await swiftlyBudget(2))) throw new Error("Swiftly: request budget for this 15 min used up");
