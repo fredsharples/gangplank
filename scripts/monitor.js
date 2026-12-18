@@ -101,7 +101,7 @@ async function main() {
     const boat = onBoat.get(r.trip);
     if (!r.gone && boat && !r.text.includes(boat)) add("warn", `${where} ${at(r)}: ${boat} is assigned but the row doesn't name it: "${r.text.slice(0, 90)}"`);
     if (boat && /no live data/.test(r.text)) add("error", `${where} ${at(r)}: says "no live data" though ${boat} is assigned`);
-    if (!r.gone && !r.live && r.gate && closed.has(r.gate) && !new RegExp(`\\(not ${r.gate}\\)|timetable says ${r.gate}`).test(r.text)) add("error", `${where} ${at(r)}: from closed Gate ${r.gate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
+    if (!r.gone && !r.live && r.gate && closed.has(r.gate) && !new RegExp(`\\(not ${r.gate}\\)|timetable says ${r.gate}|alert says`).test(r.text)) add("error", `${where} ${at(r)}: from closed Gate ${r.gate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
     // "Under way" with an arrival already well past: a leg that's over (e.g. SF -> Tiburon on a loop
     // that carries on to Angel Island) still shown as on the water.
     const arr = r.live && r.text.match(/Arriving [A-Za-z .]+?~(\d{1,2}):(\d{2}) (AM|PM)/);

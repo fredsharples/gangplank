@@ -349,11 +349,16 @@ function tripOp(tripId) {
 }
 function gateInfo(sched, terminal, boat, boarding, op) {
   if (!sched) return null;
+  const closedBy = (g) => (state.gateNotices || []).find((x) => x.closed.includes(g) && (!x.operator || !op || x.operator === op));
   if (boarding && boat?.state === "docked" && boat.atGate && boat.nearest?.terminal === terminal) {
+    // Tied up at a gate the operator's alert says is closed: say both, and let the signs decide
+    // (a boat can wait at Gate C before moving over to Gate B, where riders board).
+    const c = closedBy(boat.atGate);
+    if (c) return { gate: boat.atGate, alt: c.use || null, conflict: `${boat.name} is tied up at Gate ${boat.atGate}, but Golden Gate's alert says ${c.use ? `boarding is at Gate ${c.use}` : `Gate ${boat.atGate} is closed`}; check the signs` };
     return boat.atGate === sched ? { gate: sched, why: `${boat.name} is tied up there` }
       : { gate: boat.atGate, was: sched, why: `${boat.name} is tied up at Gate ${boat.atGate}` };
   }
-  const n = (state.gateNotices || []).find((x) => x.closed.includes(sched) && (!x.operator || !op || x.operator === op));
+  const n = closedBy(sched);
   if (!n) return { gate: sched };
   if (n.use) return { gate: n.use, was: sched, why: `Gate ${sched} is closed` };
   const seen = Object.entries(state.vessels?.gatesSeen?.[terminal] || {}).filter(([g]) => !n.closed.includes(g)).sort((a, b) => Date.parse(b[1]) - Date.parse(a[1]))[0];
@@ -361,6 +366,8 @@ function gateInfo(sched, terminal, boat, boarding, op) {
 }
 function gateHtml(gi, long) {
   if (!gi) return "";
+  if (gi.conflict) return long ? `<span class="gatechg">Gate ${esc(gi.gate)}?</span> <span class="mute">(${esc(gi.conflict)})</span>`
+    : `<span class="gatechg">Gate ${esc(gi.gate)}${gi.alt ? ` or ${esc(gi.alt)}` : ""}?</span>`;
   if (!gi.was) return `Gate ${esc(gi.gate)}`;
   const g = gi.gate ? `<span class="gatechg">Gate ${esc(gi.gate)}${gi.guess ? "?" : ""}</span>` : `<span class="gatechg">Gate ${esc(gi.was)} closed</span>`;
   return long ? `${g} <span class="mute">(timetable says ${esc(gi.was)}: ${esc(gi.why)}${gi.gate ? "" : "; check the signs"})</span>` : `${g}${gi.gate ? ` <span class="mute">(not ${esc(gi.was)})</span>` : ""}`;

@@ -76,6 +76,21 @@ test("Golden Gate sailings from closed Gate C show Gate B", async (b) => {
   await ctx.close();
 });
 
+test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
+  const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
+  const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December
+  const t = lk.trips.find((x) => x.dep > nowMin + 5);
+  const atC = (v) => ({ ...v, vessels: v.vessels.map((x) => (x.name === "MENDOCINO" ? { ...x, trip: null, state: "docked", stale: false, ageSec: 60, time: AT.toISOString(), atGate: "C",
+    lat: 37.79602, lon: -122.3928, nearest: { terminal: "San Francisco", km: 0.03 }, next: { tripId: t.tripId, from: "San Francisco", to: "Larkspur", dep: t.dep, estDep: t.dep, depDelay: 0, gate: t.gate, block: t.block } }
+    : x.next?.tripId === t.tripId ? { ...x, next: null } : x)) });
+  const { p, ctx } = await open(b, "larkspur", { override: { vessels: atC } });
+  await pickDir(p, "San Francisco");
+  const card = (await rows(p)).find((x) => x.trip === t.tripId);
+  assert.ok(card, "the next sailing from SF is shown");
+  assert.match(card.text, /Gate C\?[\s\S]*MENDOCINO is tied up at Gate C[\s\S]*alert says boarding is at Gate B/, card.text);
+  await ctx.close();
+});
+
 test("gate notices don't touch the other operator's gates", async (b) => {
   const notice = { closed: ["E", "F", "G"], use: "B", operator: "GF", text: "test" };
   const { p, ctx } = await open(b, "OA", { override: { alerts: (a) => ({ ...a, gateNotices: [notice] }) } });
