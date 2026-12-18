@@ -291,6 +291,12 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.ok(ai.eta >= 8 * 60 + 25 + 5 && ai.eta <= 8 * 60 + 45, `Angel Island eta after leaving Tiburon at 8:25: ${ai.eta}`);
   assert.ok(sf2.eta > ai.eta && v.trip.eta === sf2.eta);
   assert.ok(Math.abs(tib.km - 2.76) < 0.1, `km to Tiburon ${tib.km}`);
+  // Below cruising speed each leg goes at its own timetabled pace, not the whole loop's average
+  // (which counts the waits at each stop as sailing time): on time at Tiburon means about on time
+  // back at SF, not 17 min late.
+  const [slowLoop] = L.trackVessels(g3, s3, [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 8, cog: 0, time: at.toISOString() }], at);
+  assert.equal(slowLoop.trip?.tripId, "loop");
+  assert.ok(slowLoop.trip.arrDelay <= 3, `back at SF about on time: ${slowLoop.trip.arrDelay} min late`);
   // Still shows lateness: 20 min later at the same spot, it'll get in after 8:20.
   const at2 = new Date(at.getTime() + 20 * 60000);
   const [slow] = L.trackVessels(g3, L.buildSchedule(g3, at2), [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 20, cog: 0, time: at2.toISOString() }], at2);

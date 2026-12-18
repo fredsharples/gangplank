@@ -1122,7 +1122,12 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       const [sArr, sDep] = t.times[k];
       if (k < nStops - 1 && alongs[k] <= p.along + 0.05) { stopEtas.push({ name: t.stops[k], arr: sArr, dep: sDep, passed: true, eta: null, km: 0 }); continue; }
       const dist = Math.max(0, alongs[k] - at);
-      clock += dist / kmPerMin + (dist > 0.3 ? DOCKING_MIN : 0);
+      // Below cruising speed, each leg goes at its own timetabled pace (leave the last stop to reach
+      // this one): the whole trip's average counts the waits at each stop as sailing time, and made
+      // a loop on time at Tiburon look 17 min late back at SF.
+      const legKm = k > 0 ? alongs[k] - alongs[k - 1] : 0, legMin = k > 0 ? sArr - t.times[k - 1][1] - DOCKING_MIN : 0;
+      const pace = v.sog >= CRUISE_KN || legKm <= 0.3 || legMin < 1 ? kmPerMin : legKm / legMin;
+      clock += dist / pace + (dist > 0.3 ? DOCKING_MIN : 0);
       at = Math.max(at, alongs[k]);
       // Boats are rarely early: running ahead of the timetable mostly means slowing down, waiting
       // for a slip or tying up. The estimate can show a boat late, never early.
