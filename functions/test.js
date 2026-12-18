@@ -562,6 +562,18 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.deepEqual([next.ok, next.next.used], [true, 2], "a new window starts afresh");
 }
 
+// ---- SF Bay Ferry's runs, from its own feed ----
+{
+  const runs = {}, now = new Date("2026-12-17T20:00:00Z");
+  const boat = (name, trip, o = {}) => ({ name, operator: "SB", trip: trip && { tripId: trip }, ...o });
+  assert.equal(L.noteSbRuns(runs, [boat("ZALOPHUS", "oa1"), boat("LYRA", null), boat("KARL", "hb1", { stale: true })], now), true);
+  assert.deepEqual(runs, { oa1: { name: "ZALOPHUS", at: "2026-12-17T20:00:00.000Z" } }, "only boats on a sailing, with a live fix");
+  assert.equal(L.noteSbRuns(runs, [boat("ZALOPHUS", "oa1")], new Date(+now + 60000)), false, "already noted");
+  assert.equal(runs.oa1.at, "2026-12-17T20:00:00.000Z", "keeps the first sighting");
+  assert.equal(L.noteSbRuns(runs, [boat("CARINA", "oa1")], now), true, "the feed swapped boats: the latest wins");
+  assert.equal(runs.oa1.name, "CARINA");
+}
+
 // ---- index.js loads and routes 404 ----
 const fn = require("./index");
 assert.equal(typeof fn.api, "function");

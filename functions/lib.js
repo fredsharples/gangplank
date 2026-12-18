@@ -921,6 +921,21 @@ function sailingNear(schedule, now = new Date(), padMin = 15) {
   })));
 }
 
+// SF Bay Ferry's runs, as its own feed reports them: the boat on each sailing, noted while the
+// sailing is under way (the feed forgets it afterwards). runs: { tripId: { name, at } }, changed in
+// place. Returns whether anything changed.
+function noteSbRuns(runs, boats, now = new Date()) {
+  let changed = false;
+  for (const v of boats) {
+    const id = v.trip?.tripId;
+    if (!id || v.stale || v.trip.assumed || !v.name) continue;
+    if (runs[id]?.name === v.name) continue;
+    runs[id] = { name: v.name, at: now.toISOString() };
+    changed = true;
+  }
+  return changed;
+}
+
 // A request budget per fixed window (Swiftly allows 180 requests per 15 min): state is
 // { window, used } as stored; returns whether n more requests fit, and the state to store.
 function budgetStep(state, now, n, limit, windowMs) {
@@ -1406,5 +1421,5 @@ module.exports = { decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
 };

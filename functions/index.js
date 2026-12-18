@@ -107,6 +107,28 @@ async function openSailingLog(date) {
   })().finally(() => { sailingLog.pending = null; });
   await sailingLog.pending;
 }
+// SF Bay Ferry's runs: sbSailings/{YYYYMMDD} = { runs: { tripId: { name, at } } }. Kept apart from
+// Golden Gate's log (which learns GG's usual boats and is rewritten whole on each save), and merged
+// on write. Its feed says which boat is on a sailing only while it runs; this keeps it afterwards.
+const sbLog = { date: null, runs: {}, dirty: false, savedAt: 0, pending: null };
+const sbLogDoc = (date) => getFirestore().doc(`sbSailings/${date}`);
+async function noteSbLog(date, boats) {
+  if (sbLog.date !== date) {
+    sbLog.pending ||= (async () => {
+      const d = await sbLogDoc(date).get();
+      sbLog.runs = (d.exists && d.data().runs) || {};
+      sbLog.date = date;
+      sbLog.dirty = false;
+    })().finally(() => { sbLog.pending = null; });
+    await sbLog.pending;
+  }
+  if (L.noteSbRuns(sbLog.runs, boats)) sbLog.dirty = true;
+  if (!sbLog.dirty || Date.now() - sbLog.savedAt < 60000) return;
+  sbLog.savedAt = Date.now();
+  sbLog.dirty = false;
+  await sbLogDoc(date).set({ runs: sbLog.runs, updatedAt: new Date().toISOString() }, { merge: true });
+}
+
 async function saveSailingLog() {
   // Not runs from the day before, still in memory just after the service day rolls over.
   const ran = new Map([...tripsRun].filter(([id, r]) => r.at >= sailingLog.since || id in sailingLog.runs));
@@ -344,6 +366,8 @@ const handlers = {
         const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes, live.idle || []);
         vessels.push(...boats);
         also = live.feed || "511";
+        await noteSbLog(parts.sb.sched.serviceDate, boats).catch((err) => console.error("vessels: SF Bay Ferry runs", err));
+        for (const [id, r] of Object.entries(sbLog.date === parts.sb.sched.serviceDate ? sbLog.runs : {})) ran[id] ||= r.name;
         await learnSbFleet(boats.map((v) => v.name)).catch((err) => console.error("vessels: fleet names", err));
       } catch (err) { console.error("vessels: 511 boats", err); }
     }
