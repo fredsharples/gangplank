@@ -4,7 +4,7 @@
 //   /api/live      real-time departure predictions (511 StopMonitoring; SF Bay Ferry publishes them)
 //   /api/alerts    service alerts (511 servicealerts, plus Golden Gate's own page)
 //   /api/marine    NWS marine alerts for SF Bay zones (small craft advisories etc.)
-//   /api/vessels   live boats: Golden Gate's from AIS (MarineTraffic API, or AISstream.io as
+//   /api/vessels   live boats: Golden Gate's from AIS (MarineTraffic API, or Open Waters AIS as
 //                  fallback), SF Bay Ferry's as it reports them itself through 511
 const { onRequest } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
@@ -19,7 +19,7 @@ const vesselDoc = () => getFirestore().doc("live/vessels");
 
 const BAY511_KEY = defineSecret("BAY511_KEY");
 const MARINETRAFFIC_KEY = defineSecret("MARINETRAFFIC_KEY"); // set to "-" if you don't have one
-const AISSTREAM_KEY = defineSecret("AISSTREAM_KEY"); // set to "-" if you don't have one
+const OPENWATERS_KEY = defineSecret("OPENWATERS_KEY"); // Open Waters AIS token; set to "-" if you don't have one
 // SF Bay Ferry's own real-time feed (GTFS-Realtime through Swiftly). Set to "-" to use 511 for its boats.
 const SWIFTLY_KEY = defineSecret("SWIFTLY_API_KEY");
 const SWIFTLY_AGENCY = defineString("SWIFTLY_AGENCY", { default: "sfbay-ferry" });
@@ -324,14 +324,14 @@ const handlers = {
 
   // sb: false leaves out the second operator's boats (the sailing recorder, which only logs AIS runs).
   async vessels({ sb: withSb = true } = {}) {
-    const mt = keyOf(MARINETRAFFIC_KEY), ais = keyOf(AISSTREAM_KEY);
+    const mt = keyOf(MARINETRAFFIC_KEY), ais = keyOf(OPENWATERS_KEY);
     // Raw fixes are cached (MarineTraffic bills per call; AIS fixes come from Firestore);
     // matching to trips runs on every request so estimates use the current minute.
     const { sbFixes = [], ...raw } = await cached("vesselFixes", mt ? Number(VESSEL_TTL.value()) || 90 : 30, async () => {
       const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
       if (mt) return { provider: "MarineTraffic", vessels: await marineTraffic(mt, extra) };
-      if (ais) return { provider: "AISstream", ...(await storedAisFixes()) };
-      return { provider: null, vessels: [], note: "Set MARINETRAFFIC_KEY or AISSTREAM_KEY to show vessels." };
+      if (ais) return { provider: AIS_PROVIDER, ...(await storedAisFixes()) };
+      return { provider: null, vessels: [], note: "Set MARINETRAFFIC_KEY or OPENWATERS_KEY to show vessels." };
     });
     // AIS boats are Golden Gate's and are matched against its timetable only.
     let sched = null, parts = null;
@@ -449,7 +449,13 @@ async function marineTraffic(key, extra) {
   return vessels;
 }
 
-// AISstream.io is websocket-only and wants a long-lived connection, which an HTTP function
+// Open Waters AIS (openwaters.io) replaces AISstream.io, which shuts down on 31 December 2026.
+// Its /v0/stream speaks AISstream's wire format. Today its Bay data comes from AISHub, whose
+// terms allow a credited display: AIS_PROVIDER is that credit, shown in the page footer.
+const AIS_URL = "wss://ais.openwaters.io/v0/stream";
+const AIS_PROVIDER = "Open Waters AIS (AISHub)";
+const AIS_UA = "ggferry-board/1.0 (https://ggferry-board-ob8c.web.app)"; // Open Waters requires one
+// The stream is websocket-only and wants a long-lived connection, which an HTTP function
 // can't hold between requests. So the scheduled aisListener below stays connected for most of
 // every 5 minutes during service hours and saves each GG ferry's latest fix to Firestore;
 // /api/vessels just reads that document.
@@ -479,7 +485,7 @@ async function learnSbFleet(names) {
 const LISTEN_SECONDS = 280; // of each 5-minute slot; the function times out at 300
 function listenAis(key, state, extra, until, sbNames) {
   return new Promise((resolve) => {
-    const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
+    const ws = new WebSocket(AIS_URL, { headers: { "User-Agent": AIS_UA } });
     let finished = false, timer;
     const done = (why) => {
       if (finished) return;
@@ -499,15 +505,16 @@ function listenAis(key, state, extra, until, sbNames) {
       try {
         const text = typeof ev.data === "string" ? ev.data : await ev.data.text();
         const msg = JSON.parse(text);
-        if (msg.error) { console.error("aisstream", msg.error); return done("error"); }
+        if (msg.error) { console.error("ais stream", msg.error); return done("error"); }
+        if (msg.MessageType === "SubscriptionConfirmation") return;
         state.heard++;
         // Golden Gate's boats as before: only inside the central Bay box.
         const { latitude: lat, longitude: lon } = msg.MetaData || {};
         if ((!sbNames || lat == null || L.inBox(lat, lon)) && L.applyAisMessage(state, msg, extra)) state.dirty = true;
         if (sbNames && L.applyFleetAisMessage(state.sb, msg, sbNames)) state.dirty = true;
-      } catch (err) { console.error("aisstream message", err); }
+      } catch (err) { console.error("ais stream message", err); }
     };
-    ws.onerror = (e) => { console.error("aisstream", e && e.message); done("error"); };
+    ws.onerror = (e) => { console.error("ais stream", e && e.message); done("error"); };
     ws.onclose = () => done("closed");
   });
 }
@@ -522,10 +529,10 @@ exports.aisListener = onSchedule(
     cpu: "gcf_gen1", // ~1/6 vCPU: plenty for one websocket, and ~6x cheaper than the default 1 vCPU
     maxInstances: 1,
     retryCount: 0,
-    secrets: [AISSTREAM_KEY],
+    secrets: [OPENWATERS_KEY],
   },
   async () => {
-    const key = keyOf(AISSTREAM_KEY);
+    const key = keyOf(OPENWATERS_KEY);
     if (!key) return;
     const extra = EXTRA_MMSIS.value().split(",").map((s) => s.trim()).filter(Boolean);
     const snap = await vesselDoc().get();
@@ -543,12 +550,14 @@ exports.aisListener = onSchedule(
     // Save every 20 s so the board sees fixes while we're still listening.
     const flusher = setInterval(() => { if (state.dirty) save().catch((e) => console.error("save", e)); }, 20000);
     const until = Date.now() + LISTEN_SECONDS * 1000;
-    let why;
+    let why, tries = 0;
     try {
-      while (Date.now() < until - 20000) {
+      // Reconnect if the server closes, but slowly and only a few times: Open Waters allows 20
+      // connects a minute and penalises tight reconnect loops.
+      while (Date.now() < until - 30000 && tries++ < 4) {
         why = await listenAis(key, state, extra, until, sbNames);
         if (why === "timeout" || why === "error") break;
-        await new Promise((r) => setTimeout(r, 2000)); // server closed: reconnect
+        await new Promise((r) => setTimeout(r, 15000)); // server closed: reconnect
       }
     } finally {
       clearInterval(flusher);
@@ -569,7 +578,7 @@ exports.sailingRecorder = onSchedule(
     memory: "512MiB",
     maxInstances: 1,
     retryCount: 0,
-    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY, SWIFTLY_KEY],
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, OPENWATERS_KEY, SWIFTLY_KEY],
   },
   async () => {
     // Only while boats are running: nothing to record in the evening after the last sailing.
@@ -587,7 +596,7 @@ exports.api = onRequest(
     maxInstances: 1, // single instance = one shared cache = predictable 511/MarineTraffic usage
     timeoutSeconds: 60,
     memory: "512MiB",
-    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, AISSTREAM_KEY, SWIFTLY_KEY],
+    secrets: [BAY511_KEY, MARINETRAFFIC_KEY, OPENWATERS_KEY, SWIFTLY_KEY],
   },
   async (req, res) => {
     const name = req.path.replace(/^\/(api\/)?/, "").replace(/\/$/, "");

@@ -60,7 +60,7 @@ async function main() {
     // while Golden Gate sailings are running means the feed is down, not boats switched off.
     const gfRunning = (sched?.routes || []).some((r) => r.operator === "GF" && r.directions.some((d) => d.trips.some((t) => t.dep - 30 <= now.minutes && now.minutes <= t.arr)));
     const ggBoats = vs.filter((v) => (v.operator || "GF") === "GF");
-    if (gfRunning && !ggBoats.some((v) => v.ageSec < 30 * 60)) add("error", `AIS feed silent for Golden Gate: no GG boat heard in 30 min while GG sailings are due or under way (listener last saved ${vessels.listenerUpdatedAt || "?"}). Check AISstream and the aisListener logs.`);
+    if (gfRunning && !ggBoats.some((v) => v.ageSec < 30 * 60)) add("error", `AIS feed silent for Golden Gate: no GG boat heard in 30 min while GG sailings are due or under way (listener last saved ${vessels.listenerUpdatedAt || "?"}). Check Open Waters AIS (status.openwaters.io) and the aisListener logs.`);
     const claimed = new Map();
     for (const v of vs) {
       const tag = `${v.operator || "GF"} ${v.name}`;

@@ -22,7 +22,7 @@ functions/test.js        offline tests: cd functions && npm test
 |---|---|---|
 | `BAY511_KEY` | yes | Free, from https://511.org/open-data/token |
 | `MARINETRAFFIC_KEY` | one of these two | Paid MarineTraffic (Kpler) AIS API. Uses **PS06 "Vessel Positions of a Static Fleet"**: create a fleet in your MarineTraffic account containing the GG ferries (Del Norte, Mendocino, Napa, Golden Gate, Marin, Sonoma, San Francisco, plus Liwa when it's in service) and tie the key to it. |
-| `AISSTREAM_KEY` | | Free, from https://aisstream.io. Used only when there is no MarineTraffic key. AISstream is websocket-only, so a scheduled function (`aisListener`) stays connected for most of every 5 minutes from 5 AM to 10 PM Pacific and saves each GG ferry's latest fix to Firestore (`live/vessels`); `/api/vessels` reads that. |
+| `OPENWATERS_KEY` | | Free personal token from https://openwaters.io/account/ais/tokens (Open Waters AIS; its `/v0/stream` speaks the format of AISstream.io, which shuts down 31 Dec 2026). Used only when there is no MarineTraffic key. The stream is websocket-only, so a scheduled function (`aisListener`) stays connected for most of every 5 minutes from 5 AM to 10 PM Pacific and saves each GG ferry's latest fix to Firestore (`live/vessels`); `/api/vessels` reads that. |
 
 MarineTraffic's own website gets its map data from private endpoints that you aren't allowed to call. PS06 is their supported route to the same positions.
 
@@ -36,7 +36,7 @@ npm i -g firebase-tools && firebase login
 cd functions && npm install && npm test && cd ..
 firebase functions:secrets:set BAY511_KEY
 firebase functions:secrets:set MARINETRAFFIC_KEY   # enter - if you don't have one
-firebase functions:secrets:set AISSTREAM_KEY       # enter - if you don't have one
+firebase functions:secrets:set OPENWATERS_KEY      # enter - if you don't have one
 firebase functions:secrets:set SWIFTLY_API_KEY     # SF Bay Ferry's own feed (goswift.ly/api-key); enter - to use 511 for its boats
 cp functions/.env.example functions/.env   # then set NWS_CONTACT to your email (NWS asks for a contact in the User-Agent)
 firebase deploy

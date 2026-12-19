@@ -757,9 +757,9 @@ assert.equal(typeof fn.api, "function");
   assert.equal(L.applyFleetAisMessage(fs, ais(901, "", 37.7925, -122.318, "2026-11-30 17:10:40 +0000 UTC")), true, "nameless fix of a known MMSI");
   assert.equal(L.applyFleetAisMessage(fs, ais(902, "NEWBOAT", 37.8, -122.3, "2026-11-30 17:10:40 +0000 UTC"), ["NEWBOAT"]), true, "a name learned from 511");
   // Another vessel called PYXIS, far from where 511 has it, and an older CARINA fix: both ignored.
-  const fixes = [...Object.values(fs.fixes), { name: "PYXIS", lat: 37.60, lon: -122.30, sog: 5, cog: 0, heading: null, time: "2026-11-30T17:10:30.000Z", source: "AISstream" }];
+  const fixes = [...Object.values(fs.fixes), { name: "PYXIS", lat: 37.60, lon: -122.30, sog: 5, cog: 0, heading: null, time: "2026-11-30T17:10:30.000Z", source: "AIS" }];
   const [c2, p2] = L.siriVessels(preds, sb, gs, at, fixes);
-  assert.deepEqual([c2.source, c2.via, c2.lon, c2.sog, c2.heading, c2.time], ["AISstream", "511", -122.318, 24.5, 98, "2026-11-30T17:10:40.000Z"]);
+  assert.deepEqual([c2.source, c2.via, c2.lon, c2.sog, c2.heading, c2.time], ["AIS", "511", -122.318, 24.5, 98, "2026-11-30T17:10:40.000Z"]);
   assert.deepEqual([c2.trip.tripId, c2.trip.eta, c2.next.tripId], ["w1", 563, "w2"], "same sailing and estimate as without AIS");
   assert.ok(c2.trip.remainingKm < carina.trip.remainingKm, "measured from the fresher position");
   assert.deepEqual([p2.source, p2.lat, p2.sog], ["511", 37.7944, null]);

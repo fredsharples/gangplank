@@ -539,7 +539,7 @@ function parseMarineTraffic(rows) {
   })).filter((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon));
 }
 
-// One AISstream.io websocket message -> common shape (or null).
+// One AIS websocket message in AISstream's format (Open Waters /v0/stream) -> common shape (or null).
 function parseAisMessage(msg) {
   const meta = msg && msg.MetaData;
   const body = msg && msg.Message && (msg.Message.PositionReport || msg.Message.StandardClassBPositionReport);
@@ -555,7 +555,7 @@ function parseAisMessage(msg) {
     heading: heading == null || heading === 511 ? null : heading,
     status: body.NavigationalStatus ?? null,
     time: meta.time_utc ? new Date(String(meta.time_utc).replace(/ \+0000 UTC$/, "Z").replace(" ", "T").replace(/(\.\d{3})\d*/, "$1")).toISOString() : new Date().toISOString(),
-    source: "AISstream",
+    source: "AIS",
   };
 }
 

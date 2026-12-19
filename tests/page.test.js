@@ -135,6 +135,12 @@ test("'Report a problem' emails hello@happypath.io with what the board showed", 
   await ctx.close();
 });
 
+test("the footer credits the AIS source (AISHub's terms allow a credited display)", async (b) => {
+  const { p, ctx } = await open(b, "larkspur");
+  assert.match(await p.textContent("#fprov"), /Open Waters AIS \(AISHub\)/);
+  await ctx.close();
+});
+
 (async () => {
   const b = await chromium.launch();
   let failed = 0;
