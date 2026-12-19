@@ -549,7 +549,9 @@ function parseAisMessage(msg) {
     mmsi: String(meta.MMSI),
     name: normName(meta.ShipName),
     lat: Number(body.Latitude ?? meta.latitude), lon: Number(body.Longitude ?? meta.longitude),
-    sog: body.Sog ?? null, cog: body.Cog ?? null,
+    // AIS "not available": speed 102.3 kn (1023), course 360, heading 511. A boat "at 102.3 kn"
+    // would get arrival estimates from that speed.
+    sog: body.Sog == null || body.Sog >= 102.2 ? null : body.Sog, cog: body.Cog == null || body.Cog >= 360 ? null : body.Cog,
     heading: heading == null || heading === 511 ? null : heading,
     status: body.NavigationalStatus ?? null,
     time: meta.time_utc ? new Date(String(meta.time_utc).replace(/ \+0000 UTC$/, "Z").replace(" ", "T").replace(/(\.\d{3})\d*/, "$1")).toISOString() : new Date().toISOString(),
@@ -577,10 +579,11 @@ function applyAisMessage(state, msg, extra = []) {
   // Remember where the boat last stopped and when it started moving again, so the tracker can
   // tell which terminal a boat left from and whether it left before a sailing's departure time.
   const prev = state.fixes[v.mmsi];
-  if ((v.sog ?? 0) < MOVING_KN) v.stopAt = { lat: v.lat, lon: v.lon, time: v.time };
+  if (v.sog == null) { v.stopAt = prev?.stopAt || null; v.movingSince = prev?.movingSince; } // speed not available: no news
+  else if (v.sog < MOVING_KN) v.stopAt = { lat: v.lat, lon: v.lon, time: v.time };
   else {
     v.stopAt = prev?.stopAt || null;
-    v.movingSince = prev && (prev.sog ?? 0) >= MOVING_KN && prev.movingSince ? prev.movingSince : v.time;
+    v.movingSince = prev && (prev.sog == null || prev.sog >= MOVING_KN) && prev.movingSince ? prev.movingSince : v.time;
   }
   state.fixes[v.mmsi] = v;
   return true;

@@ -93,6 +93,19 @@ const ais = L.parseAisMessage({ MessageType: "PositionReport", MetaData: { MMSI:
   Message: { PositionReport: { Sog: 23.1, Cog: 118, TrueHeading: 120, NavigationalStatus: 0, Latitude: 37.85, Longitude: -122.47 } } });
 assert.equal(ais.name, "NAPA");
 assert.equal(ais.time, "2026-11-30T15:59:12.318Z");
+// AIS "not available" values: speed 102.3 kn, course 360, heading 511 (SONOMA reported "102.3 kn").
+const na = L.parseAisMessage({ MessageType: "PositionReport", MetaData: { MMSI: 366771550, ShipName: "SONOMA", latitude: 37.85, longitude: -122.47, time_utc: "2026-11-30 15:59:12 +0000 UTC" },
+  Message: { PositionReport: { Sog: 102.3, Cog: 360, TrueHeading: 511, NavigationalStatus: 0, Latitude: 37.85, Longitude: -122.47 } } });
+assert.deepEqual([na.sog, na.cog, na.heading], [null, null, null]);
+assert.equal(ais.sog, 23.1, "real speeds pass through");
+{ // a speed-unknown fix between moving ones keeps when the boat left
+  const st = { known: { 1: "SONOMA" }, fixes: {} };
+  const msg = (sog, t) => ({ MessageType: "PositionReport", MetaData: { MMSI: 1, ShipName: "SONOMA", latitude: 37.85, longitude: -122.47, time_utc: `2026-11-30 16:${t}:00 +0000 UTC` },
+    Message: { PositionReport: { Sog: sog, Cog: 300, TrueHeading: 300, NavigationalStatus: 0, Latitude: 37.85, Longitude: -122.47 } } });
+  L.applyAisMessage(st, msg(0, "00")); L.applyAisMessage(st, msg(20, "05")); L.applyAisMessage(st, msg(102.3, "08")); L.applyAisMessage(st, msg(20, "10"));
+  assert.equal(st.fixes["1"].movingSince, "2026-11-30T16:05:00.000Z");
+  assert.equal(st.fixes["1"].stopAt.time, "2026-11-30T16:00:00.000Z");
+}
 assert.ok(L.isGgVessel("M/V Del Norte", 1));
 assert.ok(L.isGgVessel("MS SAN FRANCISCO", 1));
 assert.ok(!L.isGgVessel("ALCATRAZ FLYER", 1));
