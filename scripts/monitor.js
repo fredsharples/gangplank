@@ -56,6 +56,11 @@ async function main() {
     const vs = vessels.vessels || [];
     const fresh = vs.filter((v) => !v.stale);
     if (!fresh.length && now.minutes > 6 * 60 && now.minutes < 21 * 60) add("warn", "no live boats during service hours");
+    // The AIS feed: Golden Gate's boats (and SF Bay Ferry's positions) come only from it. None heard
+    // while Golden Gate sailings are running means the feed is down, not boats switched off.
+    const gfRunning = (sched?.routes || []).some((r) => r.operator === "GF" && r.directions.some((d) => d.trips.some((t) => t.dep - 30 <= now.minutes && now.minutes <= t.arr)));
+    const aisBoats = vs.filter((v) => /AIS/i.test(v.source || "") || (v.operator || "GF") === "GF");
+    if (gfRunning && !aisBoats.some((v) => v.ageSec < 30 * 60)) add("error", `AIS feed silent: no boat heard in 30 min while Golden Gate sailings run (listener last saved ${vessels.listenerUpdatedAt || "?"}). Check AISstream and the aisListener logs.`);
     const claimed = new Map();
     for (const v of vs) {
       const tag = `${v.operator || "GF"} ${v.name}`;
