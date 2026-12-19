@@ -804,6 +804,7 @@ const busReplacements = (schedule, bulletins) => bulletinChanges(schedule, bulle
 // its course), estimates arrival from distance left along the shape and its speed, then follows
 // the GTFS block to the boat's next departure. 511 publishes no GF real-time, so this is the
 // only lateness signal there is.
+const DOCKED_HOLD_MIN = 30; // a boat silent at the dock keeps its next sailing this long
 const LIVE_MAX_AGE_MIN = 10; // older fixes of boats not under way aren't matched to sailings; the board shows them as last reported
 const STALE_UNDERWAY_MIN = 5; // a moving boat not heard for this long is shown as "last reported"
 // AIS goes quiet for long stretches on some runs (e.g. out of Larkspur). A moving boat's last fix is
@@ -1182,14 +1183,21 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
   // 2. Docked boats -> their next departure from this terminal (same block if we know it). So are
   // boats holding or creeping just off one (within 1 km, under 3 kn) that aren't on a run: they're
   // about to tie up or have just let go, and are no less the boat for that terminal's next sailing.
-  for (const v of live) {
+  // A boat tied up at a terminal often goes quiet on AIS: it stays that terminal's boat for up to
+  // DOCKED_HOLD_MIN of silence, for sailings not yet due (once one is, step 4 assumes it left).
+  for (const v of all) {
+    const quiet = v.ageSec > LIVE_MAX_AGE_MIN * 60;
+    if (quiet && !(v.state === "docked" && v.ageSec <= DOCKED_HOLD_MIN * 60)) continue;
     const atTerminal = v.state === "docked" || (!v.trip && !v.next && v.nearest.km < 1 && (v.sog ?? 0) < 3);
     if (!atTerminal) continue;
+    // Quiet since just before a sailing from here left: it most likely left on it (step 4 assumes so).
+    const heardAt = minutes - v.ageSec / 60;
+    if (quiet && trips.some((x) => x.from === v.nearest.terminal && x.dep >= heardAt - 2 && x.dep < nowFor(x) && !ranByOther(x.tripId, v.mmsi))) continue;
     if (v.state === "docked") v.atGate = gateAt(schedule.gates, v.nearest.terminal, v.xy);
     const options = trips
       // Up to 10 min past departure time a docked boat counts as departing late; beyond that it's
       // more likely that sailing left on a boat we can't see, and this one is waiting for the next.
-      .filter((t) => t.from === v.nearest.terminal && !taken.has(t.tripId) && !ranByOther(t.tripId, v.mmsi) && nowFor(t) <= t.dep + 10 && t.dep <= nowFor(t) + 120)
+      .filter((t) => t.from === v.nearest.terminal && !taken.has(t.tripId) && !ranByOther(t.tripId, v.mmsi) && nowFor(t) <= t.dep + (quiet ? 0 : 10) && t.dep <= nowFor(t) + 120)
       .sort((a, b) => a.dep - b.dep);
     const known = memory.get(v.mmsi);
     // Without a known block (e.g. after the function restarts), prefer a sailing that hasn't left

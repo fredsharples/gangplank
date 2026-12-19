@@ -463,6 +463,14 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at2), [spaulding({ time: at2.toISOString() })], at2)[0].next?.tripId, "tb535", "Spaulding: not Larkspur");
   // Last heard at the dock at 5:22 and silent: not assumed onto the 5:25 to Larkspur.
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at), [spaulding({ time: gg.time })], at)[0].trip, null);
+  // Tied up at SF and silent on AIS for 20 min (boats often are at the dock): still the boat for its
+  // next sailing from there, until that's due; after 30 min of silence, no longer.
+  const quietAt = new Date("2026-12-01T01:22:00Z"); // 5:22
+  const quiet = (min) => ({ mmsi: "4", name: "NAPA", lat: 37.8001, lon: -122.40, sog: 0, time: new Date(quietAt - min * 60000).toISOString() });
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, quietAt), [quiet(20)], quietAt)[0].next?.tripId, "lk525", "quiet at the dock for 20 min");
+  assert.equal(L.trackVessels(g8, L.buildSchedule(g8, quietAt), [quiet(35)], quietAt)[0].next, null, "quiet for 35 min: not assumed");
+  const quietLate = new Date("2026-12-01T01:27:00Z"); // 5:27: the 5:25 is due; a quiet boat isn't kept on it as "leaving late"
+  assert.notEqual(L.trackVessels(g8, L.buildSchedule(g8, quietLate), [quiet(20)], quietLate)[0].next?.tripId, "lk525");
   // Holding just off the SF terminal (0.6 km out, 0.8 kn) at 5:27: still the boat for its next sailing.
   assert.equal(L.trackVessels(g8, L.buildSchedule(g8, at2), [{ mmsi: "4", name: "NAPA", lat: 37.8055, lon: -122.40, sog: 0.8, time: at2.toISOString() }], at2)[0].next?.tripId, "lk525", "holding off the dock");
   assert.equal(L.vesselClass("M/V Golden Gate"), "multihull");
