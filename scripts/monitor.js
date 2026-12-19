@@ -69,7 +69,10 @@ async function main() {
       if (v.trip && v.trip.arrDelay < 0 && (v.operator || "GF") === "GF") add("warn", `${tag}: shown early (${v.trip.arrDelay}); GG ETAs shouldn't be early`);
       if (SPAULDING.includes(v.name) && [v.trip, v.next].some((x) => x && x.stops?.includes("Larkspur"))) add("warn", `${tag} (Spaulding class) on a Larkspur sailing`);
       if (v.state === "underway" && v.sog > 8 && !v.trip && (v.operator || "GF") === "GF") add("info", `${tag} under way at ${v.sog} kn on no sailing (repositioning, or a missed match)`);
-      if (v.next && v.state === "docked" && now.minutes > v.next.dep + 15) add("warn", `${tag} docked, next ${hm(v.next.dep)} is ${now.minutes - v.next.dep} min past`);
+      // Against when it's expected to leave: a sailing running late (SF Bay Ferry's feed had the 4:35
+      // to Vallejo leaving at 5:20) isn't a boat stuck on a sailing long gone.
+      const leaves = v.next?.estDep ?? v.next?.dep;
+      if (v.next && v.state === "docked" && now.minutes > leaves + 15) add("warn", `${tag} docked, next ${hm(v.next.dep)} (expected ${hm(leaves)}) is ${now.minutes - leaves} min past`);
       // GG terminals: docked means at the dock. SF Bay Ferry lays boats up at its Alameda Point yard,
       // ~0.7 km from the Seaplane terminal, and Swiftly reports a boat "at stop" as it comes in.
       const dockKm = (v.operator || "GF") === "GF" ? 0.5 : 1.5;
