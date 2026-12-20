@@ -162,6 +162,7 @@ async function main() {
           await p.waitForTimeout(400);
           const shown = await p.textContent("#board").catch(() => "");
           if (/Loading the schedule/.test(shown)) add("error", `${route} ${dir}: schedule never loaded`);
+          if (/Leaves Now/.test(shown)) add("error", `${route} ${dir}: card reads "Leaves Now" (should be "Leaves now")`);
           // A hidden card still on screen, empty (the "Add to home screen" card once did this).
           const empty = await p.$$eval("main [hidden]", (es) => es.filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.id || e.className));
           for (const e of empty) add("error", `${route} ${dir}: hidden element still on screen: ${e}`);

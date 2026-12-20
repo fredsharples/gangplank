@@ -16,11 +16,11 @@ const api = Object.fromEntries(["schedule", "vessels", "alerts", "live", "marine
 
 // Advance the frozen clock in small steps, letting real time pass so network replies arrive.
 async function tick(p, ms) { for (let t = 0; t < ms; t += 250) { await p.clock.runFor(250); await p.waitForTimeout(20); } }
-async function open(b, route, { override = {}, log, userAgent, init } = {}) {
+async function open(b, route, { override = {}, log, userAgent, init, at = AT } = {}) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, ...(userAgent ? { userAgent } : {}) });
   const p = await ctx.newPage();
   if (init) await p.addInitScript(init);
-  await p.clock.install({ time: AT });
+  await p.clock.install({ time: at });
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   await p.route("**/*", (r) => {
@@ -233,6 +233,15 @@ test("offline, the board opens from the phone with the saved timetable, marked a
     await ctx.close();
     srv.close();
   }
+});
+
+test("the next-boat card reads 'Leaves now', not 'Leaves Now', at departure time", async (b) => {
+  const { p, ctx } = await open(b, "larkspur", { at: new Date(AT.getTime() + 13 * 60000) }); // 12:35, the 12:35's departure time
+  await pickDir(p, "San Francisco");
+  const text = await p.textContent(".nextcard");
+  assert.doesNotMatch(text, /Leaves Now/);
+  assert.match(text, /Leaves now|Was due to leave/);
+  await ctx.close();
 });
 
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
