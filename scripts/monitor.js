@@ -72,7 +72,9 @@ async function main() {
       if (v.stale) continue;
       if (v.trip && !v.trip.assumed && v.trip.arrDelay > 20) add("warn", `${tag}: ${v.trip.from}>${v.trip.to} ${hm(v.trip.dep)} shown ${v.trip.arrDelay} min late (check it isn't the wrong sailing)`);
       if (v.trip && v.trip.arrDelay < 0 && (v.operator || "GF") === "GF") add("warn", `${tag}: shown early (${v.trip.arrDelay}); GG ETAs shouldn't be early`);
-      if (SPAULDING.includes(v.name) && [v.trip, v.next].some((x) => x && x.stops?.includes("Larkspur"))) add("warn", `${tag} (Spaulding class) on a Larkspur sailing`);
+      // Golden Gate's timetable does give the monohulls some Larkspur sailings (weekend evenings, timed
+      // ~55 min against the catamarans' 35), so only a fast-timed one is suspect.
+      if (SPAULDING.includes(v.name) && [v.trip, v.next].some((x) => x && x.stops?.includes("Larkspur") && x.arr - x.dep < 50)) add("warn", `${tag} (Spaulding class) on a Larkspur sailing`);
       if (v.state === "underway" && v.sog > 8 && !v.trip && (v.operator || "GF") === "GF") add("info", `${tag} under way at ${v.sog} kn on no sailing (repositioning, or a missed match)`);
       // Against when it's expected to leave: a sailing running late (SF Bay Ferry's feed had the 4:35
       // to Vallejo leaving at 5:20) isn't a boat stuck on a sailing long gone.
