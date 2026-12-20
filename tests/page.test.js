@@ -96,6 +96,16 @@ test("the next-boat card into San Francisco shows Gate B, not the timetable's cl
   await ctx.close();
 });
 
+test("a boat's next sailing on a loop says where it goes, not 'to San Francisco' (MARIN, 10:15 via Angel Island)", async (b) => {
+  const loop = { tripId: "loop1", route: "SSSF", from: "San Francisco", to: "San Francisco", stops: ["San Francisco", "Angel Island", "Sausalito", "San Francisco"], dep: 780, arr: 885, gate: "B", arrGate: "B", gates: ["B", null, null, "B"], estDep: 780, depDelay: 0 };
+  const { p, ctx } = await open(b, "larkspur", { override: { vessels: (v) => ({ ...v, vessels: v.vessels.map((x) => (x.name === "MENDOCINO" ? { ...x, next: loop } : x)) }) } });
+  await pickDir(p, "San Francisco");
+  const live = (await rows(p)).find((x) => x.live && x.text.includes("MENDOCINO"));
+  assert.ok(live, "MENDOCINO under way");
+  assert.match(live.text, /Then 1:00 PM to Angel Island, Sausalito and back/);
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December

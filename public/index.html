@@ -376,6 +376,9 @@ function gateHtml(gi, long) {
 const depGate = (t, boat) => gateInfo(t.gate, t.stops[0], boat && boat.next?.tripId === t.tripId ? boat : null, true, tripOp(t.tripId));
 const arrGate = (t) => gateInfo(t.arrGate, t.stops.at(-1), null, false, tripOp(t.tripId));
 const gateTxt = (t, boat) => { const h = gateHtml(depGate(t, boat)); return h ? `${h} · ` : ""; }; // the gate you board at
+// Where a sailing goes, for "Then 10:15 AM to …": a loop that starts and ends at San Francisco is
+// named by its stops ("Angel Island, Sausalito and back"), not "to San Francisco".
+const runDest = (t) => (t.from === t.to && t.stops?.length > 2 ? `${t.stops.slice(1, -1).map(short).join(", ")} and back` : short(t.to));
 const boatLink = (v) => `<a class="boatlink" data-mmsi="${esc(v.mmsi)}" href="#vessels">${esc(v.name)}</a>`;
 function boatLine(v, trip) {
   if (v.next?.tripId === trip.tripId && v.trip) return `${boatLink(v)} is on its way in: ${esc(boatWhere(v))}`;
@@ -533,7 +536,7 @@ function renderBoard() {
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
       <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip?.assumed ? `last heard at the dock ${hhmm(b.time)}; assumed to have left on time` : b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
         ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
-        ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(short(nx.to))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
+        ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(runDest(nx))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
       <div class="st"><span class="in">Under way</span><span class="sub">${esc(isStale(b) ? lastReported(b) : `fix ${ago(b.time)}`)}</span></div></li>`;
   };
   const row = (r) => {
@@ -766,7 +769,7 @@ function boatIcon(v) {
 const markers = new Map();
 // The map popup says only where the boat is headed; the list below the map has the rest.
 function boatPopup(v) {
-  const where = v.trip ? `Bound for ${short(v.trip.to)}` : v.next ? `Next run to ${short(v.next.to)}` : boatWhere(v).replace(/^./, (c) => c.toUpperCase());
+  const where = v.trip ? `Bound for ${short(v.trip.to)}` : v.next ? `Next run to ${runDest(v.next)}` : boatWhere(v).replace(/^./, (c) => c.toUpperCase());
   return `<b>${esc(v.name)}</b><br>${esc(where)}`;
 }
 const ll = (v) => `${Math.abs(v.lat).toFixed(4)}° ${v.lat >= 0 ? "N" : "S"}, ${Math.abs(v.lon).toFixed(4)}° ${v.lon >= 0 ? "E" : "W"}`;
