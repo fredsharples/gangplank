@@ -53,6 +53,7 @@ a{color:inherit}
 button,select{font:inherit;color:inherit}
 .num{font-family:var(--text);font-variant-numeric:tabular-nums lining-nums;white-space:nowrap}
 .num .sub{white-space:normal;overflow-wrap:anywhere}
+.offline{margin:0 0 12px;padding:8px 12px;border-radius:8px;background:var(--orange-soft);color:var(--ink);font-size:14px;line-height:1.4}
 .a2hs{display:flex;align-items:center;gap:12px;margin:16px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:14px;line-height:1.4}
 .a2hs[hidden]{display:none} /* display:flex above would otherwise keep a hidden card on screen, empty */
 .a2hs img{flex:none;width:36px;height:36px;border-radius:8px}.a2hs .txt{flex:1}
@@ -163,7 +164,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <div id="demo" class="demo" hidden>Showing sample data, not live service. The live feeds load once this page is deployed with its Firebase backend.</div>
 <nav class="chips" id="chips" aria-label="Status"></nav>
 <main>
-  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report" id="routenote" hidden></p><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p><div class="a2hs" id="a2hs" hidden></div></section>
+  <section id="departures"><h2>Departures <small id="svc"></small></h2><p class="offline" id="offline" role="status" hidden></p><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report" id="routenote" hidden></p><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p><div class="a2hs" id="a2hs" hidden></div></section>
   <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of ferry positions"></div><ul class="vlist" id="vlist"></ul></section>
   <section id="alerts" class="wide"><h2><span><span id="aop">Golden Gate Ferry</span> alerts</span> <small id="aage"></small></h2><div id="alist"></div></section>
   <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
@@ -189,7 +190,7 @@ const TERMINALS = [
 ];
 // ?route=LSSF (or ?route=larkspur) opens a route directly, e.g. for a shared link or home-screen icon.
 const routeParam = new URLSearchParams(location.search).get("route");
-const state = { schedule: null, live: [], alerts: [], marine: null, vessels: null, demo: false, route: routeParam || store.get("route"), dir: routeParam ? null : store.get("dir") };
+const state = { saved: {}, schedule: null, live: [], alerts: [], marine: null, vessels: null, demo: false, route: routeParam || store.get("route"), dir: routeParam ? null : store.get("dir") };
 
 // ---------- time helpers ----------
 // Today's date in Pacific time, YYYYMMDD like the schedule's serviceDate.
@@ -213,6 +214,9 @@ async function api(name, fresh = false) {
     headers: { Accept: "application/json" }, cache: fresh ? "no-store" : "default", signal: AbortSignal.timeout(25000),
   });
   if (!r.ok) throw new Error(`${name} ${r.status}`);
+  // From the phone's saved copy (sw.js, offline or too slow): note when it was saved.
+  const saved = r.headers.get("X-Saved-At");
+  state.saved[name] = saved || null;
   return r.json();
 }
 
@@ -846,7 +850,16 @@ function renderVessels() {
   }).join("") : `<li><span></span><span class="sub">No ${esc(routeName(currentRoute() || { name: "Golden Gate" }))} ferries ${ownFeed ? "are reporting a position right now" : "have reported a position in the last few hours"}.</span></li>`;
 }
 
+// Offline (or too slow): the timetable is the phone's saved copy. Say so, and from when.
+function renderOffline() {
+  const at = state.saved.schedule, el = $("offline");
+  el.hidden = !at;
+  if (!at) return;
+  const old = state.schedule?.serviceDate && state.schedule.serviceDate !== todayYmd();
+  el.textContent = `No connection: showing the timetable saved ${old ? `on ${dayName(state.schedule.serviceDate)}, which may not match today's sailings` : `at ${hhmm(at)}`}. Live boats and delays come back once you're online.`;
+}
 function render() {
+  renderOffline();
   $("demo").hidden = !state.demo;
   renderHeader(); renderBoard(); renderChips(); renderAlerts(); renderMarine(); renderVessels();
   $("updated").textContent = state.loadedAt ? hhmm(state.loadedAt) : "…";
@@ -930,6 +943,8 @@ const A2HS = (() => {
   return { show };
 })();
 
+// The offline layer (public/sw.js): the board opens from the phone when there's no signal.
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 load();
 }
 </script>

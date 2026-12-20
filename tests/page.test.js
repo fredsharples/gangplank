@@ -198,6 +198,43 @@ test("'Add to home screen': from the second visit, under the departures, and gon
   await ctx.close();
 });
 
+test("offline, the board opens from the phone with the saved timetable, marked as saved, and no boats", async (b) => {
+  // A real server on localhost (service workers need a secure context), serving the built page.
+  const http = require("http"), pub = path.join(__dirname, "..", "public");
+  const type = (f) => ({ ".html": "text/html", ".js": "text/javascript", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" })[path.extname(f)] || "application/octet-stream";
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, "http://x"), m = u.pathname.match(/^\/api\/(\w+)$/);
+    if (m) { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(api[m[1]] || {})); }
+    const f = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
+    if (u.pathname === "/") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(html); }
+    fs.readFile(path.join(pub, f), (err, d) => { if (err) { res.writeHead(404); return res.end(); } res.writeHead(200, { "Content-Type": type(f) }); res.end(d); });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const p = await ctx.newPage();
+  await p.clock.install({ time: AT });
+  try {
+    await p.goto(`${base}/?route=larkspur`);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.reload(); // now under the worker, which saves what it fetches
+    await tick(p, 2500);
+    assert.equal(await p.$eval("#offline", (e) => e.hidden), true, "online: no offline note");
+    await ctx.setOffline(true);
+    await p.reload();
+    await tick(p, 3000);
+    const note = await p.$eval("#offline", (e) => !e.hidden && e.textContent);
+    assert.match(note || "", /No connection: showing the timetable saved/);
+    const board = await p.textContent("#board");
+    assert.match(board, /\d:\d\d/, "departures listed");
+    assert.doesNotMatch(board, /Sample|SAMPLE/, "not the demo board");
+    for (const boat of ["GOLDEN GATE", "MENDOCINO", "SONOMA"]) assert.ok(!board.includes(boat), `no live boat (${boat}) from before`);
+  } finally {
+    await ctx.close();
+    srv.close();
+  }
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December
