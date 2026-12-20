@@ -164,35 +164,37 @@ test("link previews have a title, description and a 1200x630 image", async (b) =
 
 test("'Add to home screen': from the second visit, under the departures, and gone once closed", async (b) => {
   const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-  const shown = (p) => p.$eval("#a2hs", (e) => !e.hidden && e.textContent.replace(/\s+/g, " ").trim());
+  // Visible on screen, not just un-hidden (a display:flex card once stayed on screen, empty, when hidden).
+  const shown = (p) => p.$eval("#a2hs", (e) => e.getBoundingClientRect().height > 0 ? e.textContent.replace(/\s+/g, " ").trim() : false);
   // First visit on an iPhone: nothing.
   let { p, ctx } = await open(b, "larkspur", { userAgent: IPHONE });
-  assert.equal(await shown(p), false, "not on a first visit");
+  assert.strictEqual(await shown(p), false, "not on a first visit");
   await ctx.close();
   // Second visit: where to tap, below the departures.
   ({ p, ctx } = await open(b, "larkspur", { userAgent: IPHONE, init: () => localStorage.setItem("visits", "1") }));
-  assert.match(await shown(p), /tap Share, then Add to Home Screen/);
+  assert.match(await shown(p), /tap Share ?, then More if you need to, then Add to Home Screen/);
   assert.ok(await p.evaluate(() => document.querySelector("#board").compareDocumentPosition(document.querySelector("#a2hs")) & Node.DOCUMENT_POSITION_FOLLOWING), "after the departures");
   await p.click("#a2hs .x");
   assert.equal(await p.evaluate(() => localStorage.getItem("a2hs")), "closed");
+  assert.strictEqual(await shown(p), false, "closed: no empty card left behind");
   await ctx.close();
   // Closed before: stays closed.
   ({ p, ctx } = await open(b, "larkspur", { userAgent: IPHONE, init: () => { localStorage.setItem("visits", "5"); localStorage.setItem("a2hs", "closed"); } }));
-  assert.equal(await shown(p), false);
+  assert.strictEqual(await shown(p), false);
   await ctx.close();
   // Opened from the home screen: never.
   ({ p, ctx } = await open(b, "larkspur", { userAgent: IPHONE, init: () => { localStorage.setItem("visits", "5"); Object.defineProperty(navigator, "standalone", { value: true }); } }));
-  assert.equal(await shown(p), false, "not when already on the home screen");
+  assert.strictEqual(await shown(p), false, "not when already on the home screen");
   await ctx.close();
   // Android's Chrome offers the install dialog: an Add button that opens it.
   ({ p, ctx } = await open(b, "larkspur", { init: () => localStorage.setItem("visits", "1") }));
-  assert.equal(await shown(p), false, "no hint without the browser's offer");
+  assert.strictEqual(await shown(p), false, "no hint without the browser's offer");
   await p.evaluate(() => { const e = new Event("beforeinstallprompt", { cancelable: true }); e.prompt = () => { window.__prompted = true; }; e.userChoice = Promise.resolve({ outcome: "accepted" }); dispatchEvent(e); });
   assert.match(await shown(p), /Add GangPlank to your home screen/);
   await p.click("#a2hs .add");
   await tick(p, 250);
   assert.equal(await p.evaluate(() => window.__prompted), true, "install dialog opened");
-  assert.equal(await shown(p), false);
+  assert.strictEqual(await shown(p), false);
   await ctx.close();
 });
 
