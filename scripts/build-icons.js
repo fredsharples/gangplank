@@ -43,6 +43,16 @@ fs.writeFileSync(path.join(out, "icon.svg"), svg(1, 96)); // the browser tab's i
   await shot("icon-512.png", 512, 1);
   await shot("maskable-512.png", 512, 0.78); // Android may crop to a circle: keep the ferry inside
   await shot("favicon-32.png", 32, 1.08);
+  // The link preview (Facebook, iMessage, Slack...): 1200 x 630, the icon and the name.
+  await p.setViewportSize({ width: 1200, height: 630 });
+  await p.setContent(`<html><head><link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:ital,wght@0,700;1,700&family=Source+Serif+4:wght@400;600&display=block" rel="stylesheet"></head>
+    <body style="margin:0;width:1200px;height:630px;background:${SLATE};display:flex;align-items:center;gap:56px;padding:0 90px;box-sizing:border-box;border-bottom:14px double ${BRASS}">
+      ${svg(1.05).replace("<svg ", '<svg width="360" height="360" style="flex:none;border-radius:64px;box-shadow:0 0 0 3px rgba(184,149,90,.5)" ')}
+      <div><div style="font:italic 700 104px/1 'Libre Caslon Text',Georgia,serif;color:${BRASS}">GangPlank</div>
+      <div style="font:400 40px/1.35 'Source Serif 4',Georgia,serif;color:${CREAM};margin-top:28px;white-space:nowrap">Live Bay ferry departures,<br>boats, delays and gates</div>
+      <div style="font:600 30px/1.3 'Source Serif 4',Georgia,serif;color:${BRASS};margin-top:22px;white-space:nowrap">Golden Gate Ferry · SF Bay Ferry</div></div></body></html>`, { waitUntil: "networkidle" });
+  await p.evaluate(() => document.fonts.ready);
+  await p.screenshot({ path: path.join(out, "og-image.png") });
   await b.close();
   console.log("built public/icons/");
 })();

@@ -312,6 +312,16 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const outLoop = out.trips.find((t) => t.tripId === "loop"), backLoop = back.trips.find((t) => t.tripId === "loop");
   assert.deepEqual([outLoop.dep, outLoop.arr, outLoop.board, outLoop.alight, outLoop.continues], [480, 500, 0, 1, ["Angel Island", "San Francisco"]]);
   assert.deepEqual([backLoop.dep, backLoop.arr, backLoop.stops], [505, 560, ["Tiburon", "Angel Island", "San Francisco"]], "Tiburon -> SF via Angel Island, timed at Tiburon");
+  // Weekends: 511's "Angel Island - San Francisco Ferry" route has no sailings of its own, only
+  // loop calls. They make it a route, both ways, so Angel Island riders have a board.
+  const g3w = { ...g3, routes: [...g3.routes, { route_id: "AISF", route_long_name: "Angel Island - San Francisco Ferry" }] };
+  const ais = L.buildSchedule(g3w, at).routes.find((r) => r.id === "AISF");
+  assert.ok(ais, "Angel Island route from the loop's calls");
+  const toAI = ais.directions.find((d) => d.from === "San Francisco" && d.to === "Angel Island");
+  const fromAI = ais.directions.find((d) => d.from === "Angel Island" && d.to === "San Francisco");
+  assert.deepEqual([toAI.trips[0].tripId, toAI.trips[0].dep, toAI.trips[0].arr, toAI.trips[0].stops], ["loop", 480, 520, ["San Francisco", "Tiburon", "Angel Island"]]);
+  assert.deepEqual([fromAI.trips[0].dep, fromAI.trips[0].arr], [525, 560]);
+  assert.deepEqual(L.buildSchedule(g3w, at).routes.map((r) => r.id).sort(), ["AISF", "TBSF"], "Triangle still folds away");
   // Boat halfway SF -> Tiburon at 8:10, 20 kn: 2.76 km = 4.5 min + 2 docking -> 8:16 at that speed, but
   // boats are rarely early: due Tiburon 8:20 as timetabled; waits to 8:25.
   const [v] = L.trackVessels(g3, s3, [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 20, cog: 0, time: at.toISOString() }], at);

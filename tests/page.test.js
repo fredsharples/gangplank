@@ -136,6 +136,31 @@ test("installs to the home screen as GangPlank, with its ferry icons", async (b)
   await ctx.close();
 });
 
+test("Angel Island is a route after Tiburon, with a note about the separate Tiburon ferry", async (b) => {
+  const { p, ctx } = await open(b, "angel island");
+  const buttons = await p.$$eval("#routes button", (bs) => bs.map((x) => x.textContent.trim()));
+  assert.deepEqual(buttons.slice(0, 4), ["Larkspur", "Sausalito", "Tiburon", "Angel Island"]);
+  assert.match((await dirs(p)).join(" | "), /San Francisco → Angel Island/);
+  assert.match(await p.textContent("#routenote"), /Angel Island–Tiburon Ferry/);
+  await p.click('#routes [data-route="LSSF"]');
+  await tick(p, 300);
+  assert.equal(await p.$eval("#routenote", (e) => e.hidden), true, "only on the Angel Island route");
+  await ctx.close();
+});
+
+test("link previews have a title, description and a 1200x630 image", async (b) => {
+  const pub = path.join(__dirname, "..", "public");
+  const { p, ctx } = await open(b, "larkspur");
+  const og = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('meta[property^="og:"]')].map((m) => [m.getAttribute("property"), m.content])));
+  assert.match(og["og:title"], /GangPlank/);
+  assert.ok(og["og:description"].length > 20);
+  assert.match(og["og:image"], /^https:\/\/[^/]+\/icons\/og-image\.png$/, "absolute image URL");
+  const d = fs.readFileSync(path.join(pub, "icons", "og-image.png"));
+  assert.equal(`${d.readUInt32BE(16)}x${d.readUInt32BE(20)}`, `${og["og:image:width"]}x${og["og:image:height"]}`);
+  assert.equal(og["og:image:width"], "1200");
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December

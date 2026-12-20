@@ -291,6 +291,13 @@ function buildSchedule(g, now = new Date(), opts = {}) {
   const routeForPair = {};
   const ownRoutes = new Set(routes.filter((r) => Object.keys(r.directions).length).map((r) => r.id));
   for (const r of routes) for (const d of Object.values(r.directions)) if (d.from !== d.to) routeForPair[[d.from, d.to].sort().join("|")] ||= r;
+  // A route with no sailings of its own today still links the terminals its name gives ("Angel
+  // Island - San Francisco Ferry"): at weekends every Golden Gate call at Angel Island is part of a
+  // loop, and without this the board had no Angel Island route those days.
+  for (const r of routes) {
+    const m = !Object.keys(r.directions).length && /^(.+?)\s+-\s+(.+?)(?:\s+Ferry)?$/i.exec(r.name);
+    if (m) routeForPair[[terminalName(m[1]), terminalName(m[2])].sort().join("|")] ||= r;
+  }
   for (const { sts, names, times, base, routeId } of multi) {
     const empty = names.slice(1).map((n, k) => emptyHop(names[k], n)); // empty[k]: the hop k -> k+1
     const full = { stops: names, times, gate: gateOf(sts[0].stop_id), gates: sts.map((s) => gateOf(s.stop_id)),

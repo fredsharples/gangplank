@@ -4,6 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2b3a40">
+<!-- Link previews (Facebook, iMessage, Slack...): image from scripts/build-icons.js. Absolute URLs. -->
+<meta name="description" content="Live Bay ferry departures, boats, delays and gates for Golden Gate Ferry and SF Bay Ferry.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="GangPlank">
+<meta property="og:title" content="GangPlank: live Bay ferry board">
+<meta property="og:description" content="Live departures, boats, delays and gates for Golden Gate Ferry and SF Bay Ferry.">
+<meta property="og:url" content="https://gangplank.io/">
+<meta property="og:image" content="https://gangplank.io/icons/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="GangPlank: a ferry icon and the words Live Bay ferry departures, boats, delays and gates">
+<meta name="twitter:card" content="summary_large_image">
 <!-- Home screen: installs as "GangPlank" (public/manifest.webmanifest; icons from scripts/build-icons.js) -->
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
@@ -146,7 +158,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <div id="demo" class="demo" hidden>Showing sample data, not live service. The live feeds load once this page is deployed with its Firebase backend.</div>
 <nav class="chips" id="chips" aria-label="Status"></nav>
 <main>
-  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p></section>
+  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report" id="routenote" hidden></p><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p></section>
   <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of ferry positions"></div><ul class="vlist" id="vlist"></ul></section>
   <section id="alerts" class="wide"><h2><span><span id="aop">Golden Gate Ferry</span> alerts</span> <small id="aage"></small></h2><div id="alist"></div></section>
   <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
@@ -274,7 +286,7 @@ function currentRoute() {
 
 // "Larkspur - San Francisco Ferry" -> "Larkspur"; the commuter routes lead.
 const routeName = (r) => r.name.replace(/\s*-\s*San Francisco.*$/i, "").replace(/\s*Ferry$/i, "").replace(/^Oakland Alameda Water Shuttle$/i, "Water Shuttle");
-const ROUTE_ORDER = [/^Larkspur/i, /^Sausalito/i, /^Tiburon/i];
+const ROUTE_ORDER = [/^Larkspur/i, /^Sausalito/i, /^Tiburon/i, /^Angel Island/i];
 // Operators in the order the server lists them (Golden Gate, then SF Bay Ferry).
 const opRank = (r) => Math.max(0, [...new Set((state.schedule?.routes || []).map((x) => x.operator))].indexOf(r.operator));
 const routeRank = (r) => { const i = ROUTE_ORDER.findIndex((re) => re.test(routeName(r))); return opRank(r) * 10 + (i < 0 ? 9 : i); };
@@ -316,6 +328,10 @@ function renderHeader() {
   $("dirs").innerHTML = dirs.map((d) => `<button type="button" data-from="${esc(dirKey(d))}" aria-pressed="${dirKey(d) === state.dir}">${esc(short(d.from))} → ${esc(short(d.to))}</button>`).join("");
   $("dirs").hidden = dirs.length < 2;
   document.title = route ? `San Francisco Ferry: ${routeName(route)}` : "San Francisco Ferry";
+  // Angel Island also has a private ferry from Tiburon that isn't in 511's data.
+  const ai = !!route && /^Angel Island/i.test(routeName(route));
+  $("routenote").hidden = !ai;
+  $("routenote").innerHTML = ai ? `From Tiburon, the separate <a href="https://angelislandferry.com/">Angel Island–Tiburon Ferry</a> also runs to the island; its sailings aren't shown here.` : "";
 }
 
 // ---------- live boats (server matches each to its trip: see trackVessels in functions/lib.js) ----------
