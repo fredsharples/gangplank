@@ -16,9 +16,10 @@ const api = Object.fromEntries(["schedule", "vessels", "alerts", "live", "marine
 
 // Advance the frozen clock in small steps, letting real time pass so network replies arrive.
 async function tick(p, ms) { for (let t = 0; t < ms; t += 250) { await p.clock.runFor(250); await p.waitForTimeout(20); } }
-async function open(b, route, { override = {}, log } = {}) {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+async function open(b, route, { override = {}, log, userAgent, init } = {}) {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, ...(userAgent ? { userAgent } : {}) });
   const p = await ctx.newPage();
+  if (init) await p.addInitScript(init);
   await p.clock.install({ time: AT });
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
@@ -158,6 +159,40 @@ test("link previews have a title, description and a 1200x630 image", async (b) =
   const d = fs.readFileSync(path.join(pub, "icons", "og-image.png"));
   assert.equal(`${d.readUInt32BE(16)}x${d.readUInt32BE(20)}`, `${og["og:image:width"]}x${og["og:image:height"]}`);
   assert.equal(og["og:image:width"], "1200");
+  await ctx.close();
+});
+
+test("'Add to home screen': from the second visit, under the departures, and gone once closed", async (b) => {
+  const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  const shown = (p) => p.$eval("#a2hs", (e) => !e.hidden && e.textContent.replace(/\s+/g, " ").trim());
+  // First visit on an iPhone: nothing.
+  let { p, ctx } = await open(b, "larkspur", { userAgent: IPHONE });
+  assert.equal(await shown(p), false, "not on a first visit");
+  await ctx.close();
+  // Second visit: where to tap, below the departures.
+  ({ p, ctx } = await open(b, "larkspur", { userAgent: IPHONE, init: () => localStorage.setItem("visits", "1") }));
+  assert.match(await shown(p), /tap Share, then Add to Home Screen/);
+  assert.ok(await p.evaluate(() => document.querySelector("#board").compareDocumentPosition(document.querySelector("#a2hs")) & Node.DOCUMENT_POSITION_FOLLOWING), "after the departures");
+  await p.click("#a2hs .x");
+  assert.equal(await p.evaluate(() => localStorage.getItem("a2hs")), "closed");
+  await ctx.close();
+  // Closed before: stays closed.
+  ({ p, ctx } = await open(b, "larkspur", { userAgent: IPHONE, init: () => { localStorage.setItem("visits", "5"); localStorage.setItem("a2hs", "closed"); } }));
+  assert.equal(await shown(p), false);
+  await ctx.close();
+  // Opened from the home screen: never.
+  ({ p, ctx } = await open(b, "larkspur", { userAgent: IPHONE, init: () => { localStorage.setItem("visits", "5"); Object.defineProperty(navigator, "standalone", { value: true }); } }));
+  assert.equal(await shown(p), false, "not when already on the home screen");
+  await ctx.close();
+  // Android's Chrome offers the install dialog: an Add button that opens it.
+  ({ p, ctx } = await open(b, "larkspur", { init: () => localStorage.setItem("visits", "1") }));
+  assert.equal(await shown(p), false, "no hint without the browser's offer");
+  await p.evaluate(() => { const e = new Event("beforeinstallprompt", { cancelable: true }); e.prompt = () => { window.__prompted = true; }; e.userChoice = Promise.resolve({ outcome: "accepted" }); dispatchEvent(e); });
+  assert.match(await shown(p), /Add GangPlank to your home screen/);
+  await p.click("#a2hs .add");
+  await tick(p, 250);
+  assert.equal(await p.evaluate(() => window.__prompted), true, "install dialog opened");
+  assert.equal(await shown(p), false);
   await ctx.close();
 });
 

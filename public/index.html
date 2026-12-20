@@ -53,6 +53,10 @@ a{color:inherit}
 button,select{font:inherit;color:inherit}
 .num{font-family:var(--text);font-variant-numeric:tabular-nums lining-nums;white-space:nowrap}
 .num .sub{white-space:normal;overflow-wrap:anywhere}
+.a2hs{display:flex;align-items:center;gap:12px;margin:16px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:14px;line-height:1.4}
+.a2hs img{flex:none;width:36px;height:36px;border-radius:8px}.a2hs .txt{flex:1}
+.a2hs button{flex:none;min-height:36px;border-radius:18px;border:1px solid var(--brass);background:transparent;color:var(--ink);font:600 14px var(--text);padding:4px 12px;cursor:pointer}
+.a2hs button.x{border:0;min-width:36px;padding:0;font-size:20px;color:var(--mute)}
 .report{margin:14px 0 0;font-size:14px;text-align:center}.report a{color:var(--mute)} /* gate and retiming notes under a time wrap */
 header{position:sticky;top:0;z-index:1000;background:var(--band);color:var(--band-ink);border-bottom:4px double var(--brass);padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left))}
 .hrow{display:flex;align-items:center;gap:10px;justify-content:space-between}
@@ -158,7 +162,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
 <div id="demo" class="demo" hidden>Showing sample data, not live service. The live feeds load once this page is deployed with its Firebase backend.</div>
 <nav class="chips" id="chips" aria-label="Status"></nav>
 <main>
-  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report" id="routenote" hidden></p><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p></section>
+  <section id="departures"><h2>Departures <small id="svc"></small></h2><div class="daytog" id="daytog" role="group" aria-label="Day"></div><ol class="board" id="board"></ol><div id="earlier"></div><p class="report" id="routenote" hidden></p><p class="report"><a class="reportlink" href="mailto:hello@happypath.io">Something look wrong? Report a problem</a></p><div class="a2hs" id="a2hs" hidden></div></section>
   <section id="vessels"><h2>On the water <small id="vprov"></small></h2><div id="map" role="img" aria-label="Map of ferry positions"></div><ul class="vlist" id="vlist"></ul></section>
   <section id="alerts" class="wide"><h2><span><span id="aop">Golden Gate Ferry</span> alerts</span> <small id="aage"></small></h2><div id="alist"></div></section>
   <section id="marine" class="wide"><h2>Bay marine advisories <small id="mage"></small></h2><div id="mlist"></div></section>
@@ -895,6 +899,34 @@ setInterval(() => {
 setInterval(() => { if (!document.hidden) { renderBoard(); renderChips(); drawGate(); } }, 20000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !state.demo) load(undefined, { fresh: scheduleStale() }); });
 new MutationObserver(() => { if (!map) return; const d = isDark(); if (d && map.hasLayer(lightTiles)) { map.removeLayer(lightTiles); darkTiles.addTo(map); } else if (!d && map.hasLayer(darkTiles)) { map.removeLayer(darkTiles); lightTiles.addTo(map); } }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+// "Add to home screen": from a rider's second visit, under the departures (never over them), and
+// gone for good once closed or once the board is opened from the home screen. Android's Chrome
+// lets the page open its install dialog; iPhone has no such dialog, so it says where to tap.
+const A2HS = (() => {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const visits = (Number(store.get("visits")) || 0) + 1;
+  store.set("visits", String(visits));
+  let deferred = null;
+  const box = $("a2hs");
+  const close = () => { box.hidden = true; store.set("a2hs", "closed"); };
+  const show = (how) => {
+    if (standalone || visits < 2 || store.get("a2hs") === "closed") return;
+    box.innerHTML = `<img src="/icons/icon-192.png" alt=""><span class="txt">${how === "button" ? "Add GangPlank to your home screen for one-tap departures."
+      : "Add GangPlank to your home screen: tap <b>Share</b>, then <b>Add to Home Screen</b>."}</span>${how === "button" ? '<button type="button" class="add">Add</button>' : ""}<button type="button" class="x" aria-label="Close">×</button>`;
+    box.hidden = false;
+  };
+  if (standalone) store.set("a2hs", "closed");
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; show("button"); });
+  addEventListener("appinstalled", close);
+  box.addEventListener("click", async (e) => {
+    if (e.target.closest(".x")) return close();
+    if (e.target.closest(".add") && deferred) { deferred.prompt(); const { outcome } = await deferred.userChoice; deferred = null; if (outcome === "accepted") close(); else box.hidden = true; }
+  });
+  if (ios) show("ios");
+  return { show };
+})();
+
 load();
 }
 </script>
