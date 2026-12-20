@@ -867,4 +867,12 @@ assert.equal(typeof fn.api, "function");
   assert.ok(!predictions.some((p) => p.tripId === "t3"), "schedule-based stand-ins aren't boats");
 }
 
+// /api/vessels answers the board's own page only (AISHub's terms: credited display, no passing on).
+assert.ok(L.fromBoard({ "sec-fetch-site": "same-origin" }));
+assert.ok(!L.fromBoard({ "sec-fetch-site": "cross-site", referer: "https://gangplank.io/" }), "another site's page");
+assert.ok(!L.fromBoard({ "sec-fetch-site": "none" }), "typed into the address bar");
+assert.ok(L.fromBoard({ referer: "https://gangplank.io/?route=LSSF" }), "older browsers: the Referer");
+assert.ok(L.fromBoard({ referer: "https://ggferry-board-ob8c.web.app/" }));
+assert.ok(!L.fromBoard({ referer: "https://example.com/" }));
+assert.ok(!L.fromBoard({}), "a script with neither");
 console.log("all tests passed");

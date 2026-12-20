@@ -1489,7 +1489,19 @@ function marineZonesFor(route, terminals = {}) {
   return lats.length && lats.every((lat) => lat < BRIDGE_LAT) ? ["PZZ531"] : ["PZZ530"];
 }
 
-module.exports = { decodeEntities, tidyText, swiftlyPredictions,
+// Is this request from the board itself? Boat positions come from AISHub, whose terms (from 1 Jan
+// 2027) allow a credited display but not passing positions on, so /api/vessels answers the board's
+// own page only. Browsers say where a request comes from (Sec-Fetch-Site); older ones send a Referer.
+const BOARD_HOSTS = ["gangplank.io", "www.gangplank.io", "ggferry-board-ob8c.web.app", "ggferry-board-ob8c.firebaseapp.com", "localhost", "127.0.0.1"];
+function fromBoard(headers) {
+  const h = (k) => headers[k] ?? headers[k.toLowerCase()];
+  const site = h("sec-fetch-site");
+  if (site) return site === "same-origin";
+  try { return BOARD_HOSTS.includes(new URL(h("referer")).hostname); } catch { return false; }
+}
+
+module.exports = {
+  fromBoard, BOARD_HOSTS, decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,

@@ -622,14 +622,20 @@ exports.api = onRequest(
   async (req, res) => {
     const name = req.path.replace(/^\/(api\/)?/, "").replace(/\/$/, "");
     const handler = handlers[name];
-    res.set("Access-Control-Allow-Origin", "*");
+    // Boat positions are for the board's own page (see L.fromBoard): no other sites, no CDN copies.
+    const boardOnly = name === "vessels";
+    if (!boardOnly) res.set("Access-Control-Allow-Origin", "*");
     if (!handler) return res.status(404).json({ error: "unknown endpoint", endpoints: Object.keys(handlers) });
+    if (boardOnly && !L.fromBoard(req.headers)) {
+      res.set("Cache-Control", "no-store");
+      return res.status(403).json({ error: "Boat positions are shown on the GangPlank board only." });
+    }
     try {
       const data = await handler();
       // A partial or stale answer is served but never cached: the next request should try again.
       // The schedule is today's: never let the CDN keep it past midnight (Pacific).
       const ttl = name === "schedule" ? Math.max(60, Math.min(TTL_HEADER.schedule, (1440 - L.pacificNow().minutes) * 60 - 30)) : TTL_HEADER[name];
-      res.set("Cache-Control", data && (data.degraded || data.stale) ? "no-store" : `public, max-age=30, s-maxage=${ttl}`);
+      res.set("Cache-Control", data && (data.degraded || data.stale) ? "no-store" : boardOnly ? "private, max-age=30" : `public, max-age=30, s-maxage=${ttl}`);
       res.json(data);
     } catch (err) {
       res.set("Cache-Control", "no-store");

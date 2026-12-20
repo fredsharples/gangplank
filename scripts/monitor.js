@@ -14,7 +14,7 @@ const add = (level, what) => findings.push({ level, what });
 const hm = (m) => (m == null ? "-" : `${Math.floor(m / 60) % 24}:${String(Math.round(m) % 60).padStart(2, "0")}`);
 
 async function get(url, json = true) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(60000), headers: { "User-Agent": "gangplank-monitor" } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(60000), headers: { "User-Agent": "gangplank-monitor", "Sec-Fetch-Site": "same-origin" } }); // /api/vessels serves the board only
   if (!res.ok) throw new Error(`${url} ${res.status}`);
   return json ? res.json() : res.text();
 }
