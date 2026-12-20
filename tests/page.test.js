@@ -119,6 +119,23 @@ test("a boat held at Angel Island partway round a loop stays on it, and on its n
   await ctx.close();
 });
 
+test("installs to the home screen as GangPlank, with its ferry icons", async (b) => {
+  const pub = path.join(__dirname, "..", "public");
+  const m = JSON.parse(fs.readFileSync(path.join(pub, "manifest.webmanifest"), "utf8"));
+  assert.deepEqual([m.name, m.short_name, m.display, m.start_url], ["GangPlank", "GangPlank", "standalone", "/"]);
+  for (const purpose of ["any", "maskable"]) assert.ok(m.icons.some((i) => i.purpose === purpose && i.sizes === "512x512"), `${purpose} 512 icon`);
+  const pngSize = (f) => { const d = fs.readFileSync(path.join(pub, f)); return `${d.readUInt32BE(16)}x${d.readUInt32BE(20)}`; };
+  for (const i of m.icons) assert.equal(pngSize(i.src), i.sizes, i.src);
+  const { p, ctx } = await open(b, "larkspur");
+  const head = await p.evaluate(() => ({
+    manifest: document.querySelector('link[rel=manifest]')?.getAttribute("href"),
+    touch: document.querySelector('link[rel=apple-touch-icon]')?.getAttribute("href"),
+    title: document.querySelector('meta[name=apple-mobile-web-app-title]')?.content }));
+  assert.deepEqual(head, { manifest: "/manifest.webmanifest", touch: "/icons/apple-touch-icon.png", title: "GangPlank" });
+  assert.equal(pngSize(head.touch), "180x180");
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December
