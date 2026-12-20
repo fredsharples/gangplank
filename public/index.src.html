@@ -564,7 +564,7 @@ function renderBoard() {
       <div class="lbl">Next boat from ${esc(short(dir.from))} to ${esc(short(first.t.stops.at(-1)))}</div>
       <dl>
         <dt>Scheduled</dt><dd class="big num">${fmtMin(first.t.dep)}<small>${ampm(first.t.dep)}</small>${first.t.gate ? `<span class="sub">from ${gateHtml(depGate(first.t, first.p?.boat), true)}</span>` : ""}${firstChg ? `<span class="sub">${chgLine(firstChg)}</span>` : ""}</dd>
-        <dt>Expected</dt><dd>${expected(first)}<span class="sub">${inTxt(first) === "Due" ? "Was due to leave" : `Leaves ${inTxt(first)}`} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}</span></dd>
+        <dt>Expected</dt><dd>${expected(first)}<span class="sub">${inTxt(first) === "Due" ? "Was due to leave" : `Leaves ${inTxt(first)}`} · arrives ${fmtMin(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))} ${ampm(first.t.arr + (first.p ? first.p.arrDelay ?? first.p.delay : 0))}${arrGate(first.t)?.was ? ` at ${gateHtml(arrGate(first.t))}` : ""}</span></dd>
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";

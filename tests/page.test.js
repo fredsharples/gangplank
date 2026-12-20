@@ -87,6 +87,15 @@ test("tomorrow's sailings into San Francisco show Gate B, not the timetable's cl
   await ctx.close();
 });
 
+test("the next-boat card into San Francisco shows Gate B, not the timetable's closed Gate C", async (b) => {
+  const { p, ctx } = await open(b, "larkspur");
+  await pickDir(p, "Larkspur");
+  const card = (await rows(p)).find((x) => x.text.startsWith("Next boat"));
+  assert.ok(card, "next-boat card shown");
+  assert.match(card.text, /arrives [^·]*Gate B[^·]*\(not C\)/);
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December
