@@ -824,7 +824,9 @@ const busReplacements = (schedule, bulletins) => bulletinChanges(schedule, bulle
 // only lateness signal there is.
 const DOCKED_HOLD_MIN = 30; // a boat silent at the dock keeps its next sailing this long
 const LIVE_MAX_AGE_MIN = 10; // older fixes of boats not under way aren't matched to sailings; the board shows them as last reported
-const STALE_UNDERWAY_MIN = 5; // a moving boat not heard for this long is shown as "last reported"
+// A moving boat not heard for this long is shown as "last reported". Open Waters (AISHub) reports
+// each boat about every 5 minutes and a minute or two late, so 5 marked boats stale between reports.
+const STALE_UNDERWAY_MIN = 9;
 // AIS goes quiet for long stretches on some runs (e.g. out of Larkspur). A moving boat's last fix is
 // still matched to the run it was on for this long, judged as of when it was reported.
 const MATCH_UNDERWAY_MAX_MIN = 30;

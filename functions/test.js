@@ -228,7 +228,9 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const [old3] = L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 3 * 60000).toISOString() })], at);
   assert.equal(old3.trip.eta, 8 * 60 + 33);
   assert.equal(old3.stale, false);
-  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 6 * 60000).toISOString() })], at)[0].stale, true, "moving boat not heard for 6 min");
+  // Open Waters reports each boat about every 5 min, a minute or two late: 7 min is normal, 10 isn't.
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 7 * 60000).toISOString() })], at)[0].stale, false, "moving boat heard 7 min ago");
+  assert.equal(L.trackVessels(g2, s2, [fix({ lat: 37.85, sog: 20, cog: 0, time: new Date(at - 10 * 60000).toISOString() })], at)[0].stale, true, "moving boat not heard for 10 min");
   // Two northbound runs both past arrival (9:35 and 9:50) and a boat still short of Sausalito at
   // 9:55: it's finishing the later run, not the earlier one very late.
   const g2b = { ...g2, trips: [...g2.trips, { route_id: "R", service_id: "WK", trip_id: "tx", direction_id: "0", shape_id: "up", block_id: "C" }],

@@ -317,7 +317,8 @@ const liveBoats = () => state.vessels?.vessels || [];
 const boatFor = (trip) => liveBoats().find((v) => v.next?.tripId === trip.tripId || v.trip?.tripId === trip.tripId);
 // A boat not heard from lately: moving and silent for 5 min, or tied up and silent for 10. The board
 // still shows it, at its last reported position and time.
-const isStale = (v) => !!v.held || !!v.time && Date.now() - Date.parse(v.time) > ((v.sog || 0) >= 1.5 ? 5 : 10) * 60000;
+// Golden Gate's AIS positions arrive about every 5 min, a minute or two late (STALE_UNDERWAY_MIN in lib.js).
+const isStale = (v) => !!v.held || !!v.time && Date.now() - Date.parse(v.time) > ((v.sog || 0) >= 1.5 ? ((v.operator || "GF") === "GF" ? 9 : 5) : 10) * 60000;
 const lastReported = (v) => `last reported ${hhmm(v.time)}`;
 function boatWhere(v) {
   const w = boatWhereNow(v);
