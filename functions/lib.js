@@ -1200,12 +1200,49 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     }
   }
 
+  // 1b. A boat tied up at a stop partway along a sailing it was seen running (a loop's Angel Island
+  // or Tiburon call) is still on that sailing until it gets back, even past its arrival time:
+  // SONOMA, held at Angel Island at 3:20 on the 2:05 loop due back at 3:05, dropped off it, and the
+  // board lost it and its next sailings ("Vessel not known yet").
+  for (const v of all) {
+    if (v.trip || v.state !== "docked" || v.ageSec > LIVE_MAX_AGE_MIN * 60) continue;
+    const t = trips.find((x) => {
+      const k = x.stops.indexOf(v.nearest.terminal), r = ran.get(x.tripId), m = nowFor(x);
+      return k > 0 && k < x.stops.length - 1 && r && r.mmsi === v.mmsi && !taken.has(x.tripId)
+        && m >= x.times[k][0] - 15 && m <= x.arr + MAX_MATCH_LATE_MIN;
+    });
+    if (!t) continue;
+    taken.add(t.tripId);
+    const k = t.stops.indexOf(v.nearest.terminal), m = nowFor(t);
+    // From here on at the timetable's pace: leave at its departure time (or in a minute, if late).
+    let clock = Math.max(t.times[k][1], m + 1);
+    const stopEtas = t.stops.map((name, j) => {
+      const [sArr, sDep] = t.times[j];
+      if (j < k) return { name, arr: sArr, dep: sDep, passed: true, eta: null, km: 0 };
+      if (j === k) return { name, arr: sArr, dep: sDep, passed: false, eta: Math.round(m), km: 0, here: true };
+      clock += sArr - t.times[j - 1][1];
+      const eta = Math.round(clock);
+      if (j < t.stops.length - 1) clock = Math.max(clock + 1, sDep);
+      return { name, arr: sArr, dep: sDep, passed: false, eta, km: null };
+    });
+    const eta = stopEtas.at(-1).eta;
+    const p = t.line && project(t.line, v.xy, 0, null);
+    v.trip = { ...tripOut(t), atStop: v.nearest.terminal, remainingKm: p ? Math.round(Math.max(0, t.line.total - p.along) * 100) / 100 : null, eta, arrDelay: eta - t.arr, stopEtas };
+    const n = nextInBlock(t, v.mmsi);
+    if (n && !taken.has(n.tripId)) {
+      taken.add(n.tripId);
+      const estDep = Math.max(n.dep, eta + TURNAROUND_MIN);
+      v.next = { ...tripOut(n), estDep, depDelay: estDep - n.dep };
+    }
+  }
+
   // 2. Docked boats -> their next departure from this terminal (same block if we know it). So are
   // boats holding or creeping just off one (within 1 km, under 3 kn) that aren't on a run: they're
   // about to tie up or have just let go, and are no less the boat for that terminal's next sailing.
   // A boat tied up at a terminal often goes quiet on AIS: it stays that terminal's boat for up to
   // DOCKED_HOLD_MIN of silence, for sailings not yet due (once one is, step 4 assumes it left).
   for (const v of all) {
+    if (v.trip?.atStop) continue; // partway along a sailing (1b)
     const quiet = v.ageSec > LIVE_MAX_AGE_MIN * 60;
     if (quiet && !(v.state === "docked" && v.ageSec <= DOCKED_HOLD_MIN * 60)) continue;
     const atTerminal = v.state === "docked" || (!v.trip && !v.next && v.nearest.km < 1 && (v.sog ?? 0) < 3);

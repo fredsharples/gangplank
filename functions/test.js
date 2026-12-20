@@ -328,6 +328,23 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const [slowLoop] = L.trackVessels(g3, s3, [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 8, cog: 0, time: at.toISOString() }], at);
   assert.equal(slowLoop.trip?.tripId, "loop");
   assert.ok(slowLoop.trip.arrDelay <= 3, `back at SF about on time: ${slowLoop.trip.arrDelay} min late`);
+  // Tied up at Angel Island at 9:25, after the loop was due back at SF (9:20): still on the loop it
+  // was seen running, due back late, not dropped from it (SONOMA, 19 Dec, held at Angel Island).
+  const late = new Date("2026-11-30T17:25:00Z"), ranLoop = () => new Map([["loop", { mmsi: "1", name: "SONOMA", at: late.getTime() - 3600000, key: "x" }]]);
+  const atAI = { mmsi: "1", name: "SONOMA", lat: 37.90, lon: -122.40, sog: 0, cog: null, time: late.toISOString() };
+  const [held] = L.trackVessels(g3, s3, [atAI], late, new Map(), ranLoop());
+  assert.equal(held.trip?.tripId, "loop", "still on the loop at Angel Island");
+  assert.equal(held.trip.atStop, "Angel Island");
+  assert.deepEqual(held.trip.stopEtas.map((x) => x.passed), [true, true, false, false]);
+  assert.equal(held.trip.eta, 9 * 60 + 26 + 35, "leaves in a minute, then the timetabled 35 min back to SF");
+  assert.equal(held.trip.arrDelay, 41);
+  // Not without having been seen on it: a boat tied up at Angel Island could be on its own business.
+  assert.equal(L.trackVessels(g3, s3, [atAI], late)[0].trip, null);
+  // During the timetabled stop (8:42, due to leave 8:45) it's on time.
+  const dwell = new Date("2026-11-30T16:42:00Z");
+  const [stopping] = L.trackVessels(g3, s3, [{ ...atAI, time: dwell.toISOString() }], dwell, new Map(), ranLoop());
+  assert.equal(stopping.trip?.tripId, "loop");
+  assert.equal(stopping.trip.arrDelay, 0);
   // Still shows lateness: 20 min later at the same spot, it'll get in after 8:20.
   const at2 = new Date(at.getTime() + 20 * 60000);
   const [slow] = L.trackVessels(g3, L.buildSchedule(g3, at2), [{ mmsi: "1", name: "SONOMA", lat: 37.825, lon: -122.40, sog: 20, cog: 0, time: at2.toISOString() }], at2);

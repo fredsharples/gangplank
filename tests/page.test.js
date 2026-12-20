@@ -106,6 +106,19 @@ test("a boat's next sailing on a loop says where it goes, not 'to San Francisco'
   await ctx.close();
 });
 
+test("a boat held at Angel Island partway round a loop stays on it, and on its next sailing (SONOMA, 19 Dec)", async (b) => {
+  const held = (v) => ({ ...v, vessels: v.vessels.map((x) => x.name !== "SONOMA" ? x : { ...x, sog: 0, state: "docked", lat: 37.8687, lon: -122.4353, nearest: { terminal: "Angel Island", km: 0.04 },
+    trip: { ...x.trip, atStop: "Angel Island", remainingKm: 6, eta: 780, arrDelay: 40, stopEtas: x.trip.stopEtas.map((e, i) => ({ ...e, passed: i < 1, eta: i < 1 ? null : e.eta })) },
+    next: { ...x.next, estDep: 785, depDelay: 40 } }) });
+  const { p, ctx } = await open(b, "tiburon", { override: { vessels: held } });
+  await pickDir(p, "San Francisco");
+  const next = (await rows(p)).find((x) => x.trip === "9524014");
+  assert.ok(next, "SF -> Tiburon 12:25 shown");
+  assert.match(next.text, /SONOMA/);
+  assert.match(next.text, /at Angel Island, due at San Francisco 1:00 PM/);
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December
