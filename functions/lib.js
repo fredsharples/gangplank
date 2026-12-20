@@ -539,6 +539,18 @@ function parseMarineTraffic(rows) {
   })).filter((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon));
 }
 
+// One vessel from Open Waters' REST snapshot (/v1/vessels, GeoJSON) -> an AISstream-shaped position
+// message, so it goes through the same code as the stream.
+function snapshotToAisMessage(f) {
+  const p = (f && f.properties) || {}, [lon, lat] = (f && f.geometry && f.geometry.coordinates) || [];
+  if (!p.mmsi || !Number.isFinite(lat) || !Number.isFinite(lon) || !p.seen) return null;
+  return {
+    MessageType: "PositionReport",
+    MetaData: { MMSI: p.mmsi, ShipName: p.name || "", latitude: lat, longitude: lon, time_utc: p.seen },
+    Message: { PositionReport: { Latitude: lat, Longitude: lon, Sog: p.sog, Cog: p.cog, TrueHeading: p.heading, NavigationalStatus: p.nav_status ?? p.status } },
+  };
+}
+
 // One AIS websocket message in AISstream's format (Open Waters /v0/stream) -> common shape (or null).
 function parseAisMessage(msg) {
   const meta = msg && msg.MetaData;
@@ -576,9 +588,10 @@ function applyAisMessage(state, msg, extra = []) {
   if (v.name && isGgVessel(v.name, v.mmsi, extra)) state.known[v.mmsi] = v.name;
   if (!(v.mmsi in state.known) && !extra.includes(v.mmsi)) return false;
   v.name ||= state.known[v.mmsi] || "";
+  const prev = state.fixes[v.mmsi];
+  if (prev && Date.parse(v.time) < Date.parse(prev.time)) return false; // an older report (a snapshot replay)
   // Remember where the boat last stopped and when it started moving again, so the tracker can
   // tell which terminal a boat left from and whether it left before a sailing's departure time.
-  const prev = state.fixes[v.mmsi];
   if (v.sog == null) { v.stopAt = prev?.stopAt || null; v.movingSince = prev?.movingSince; } // speed not available: no news
   else if (v.sog < MOVING_KN) v.stopAt = { lat: v.lat, lon: v.lon, time: v.time };
   else {
@@ -611,6 +624,8 @@ function applyFleetAisMessage(state, msg, names = SB_FLEET) {
   if (v.name && names.includes(v.name)) state.known[v.mmsi] = v.name;
   if (!(v.mmsi in state.known)) return false;
   v.name ||= state.known[v.mmsi];
+  const prev = state.fixes[v.mmsi];
+  if (prev && Date.parse(v.time) < Date.parse(prev.time)) return false;
   state.fixes[v.mmsi] = v;
   return true;
 }
@@ -1432,5 +1447,5 @@ module.exports = { decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
 };

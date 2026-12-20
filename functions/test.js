@@ -106,6 +106,22 @@ assert.equal(ais.sog, 23.1, "real speeds pass through");
   assert.equal(st.fixes["1"].movingSince, "2026-11-30T16:05:00.000Z");
   assert.equal(st.fixes["1"].stopAt.time, "2026-11-30T16:00:00.000Z");
 }
+{ // Open Waters' REST snapshot fills in a boat whose last report fell between two listener runs,
+  // but never replaces a newer report with an older one (MARIN showed 17 min stale on 19 Dec).
+  const feat = (t, lat) => ({ type: "Feature", geometry: { type: "Point", coordinates: [-122.452, lat] },
+    properties: { mmsi: 366969980, name: "MARIN", sog: 19.9, cog: 200, seen: t, msg_type: "PositionReport" } });
+  const m = L.snapshotToAisMessage(feat("2026-12-20T00:18:12Z", 37.848));
+  const v = L.parseAisMessage(m);
+  assert.deepEqual([v.mmsi, v.name, v.lat, v.lon, v.sog, v.cog, v.heading, v.time], ["366969980", "MARIN", 37.848, -122.452, 19.9, 200, null, "2026-12-20T00:18:12.000Z"]);
+  assert.equal(L.snapshotToAisMessage({ properties: { mmsi: 1 } }), null, "no position, no message");
+  const st = { known: {}, fixes: {} };
+  assert.equal(L.applyAisMessage(st, m), true);
+  assert.equal(L.applyAisMessage(st, L.snapshotToAisMessage(feat("2026-12-20T00:03:22Z", 37.798))), false, "older report ignored");
+  assert.equal(st.fixes["366969980"].lat, 37.848);
+  const sb = { known: {}, fixes: {} }, lyra = (t, lat) => L.snapshotToAisMessage({ geometry: { coordinates: [-122.3, lat] }, properties: { mmsi: 5, name: "LYRA", sog: 20, seen: t } });
+  L.applyFleetAisMessage(sb, lyra("2026-12-20T00:18:00Z", 37.8)); L.applyFleetAisMessage(sb, lyra("2026-12-20T00:10:00Z", 37.7));
+  assert.equal(sb.fixes["5"].lat, 37.8, "SF Bay Ferry boats too");
+}
 assert.ok(L.isGgVessel("M/V Del Norte", 1));
 assert.ok(L.isGgVessel("MS SAN FRANCISCO", 1));
 assert.ok(!L.isGgVessel("ALCATRAZ FLYER", 1));

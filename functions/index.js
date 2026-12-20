@@ -453,6 +453,7 @@ async function marineTraffic(key, extra) {
 // Its /v0/stream speaks AISstream's wire format. Today its Bay data comes from AISHub, whose
 // terms allow a credited display: AIS_PROVIDER is that credit, shown in the page footer.
 const AIS_URL = "wss://ais.openwaters.io/v0/stream";
+const AIS_SNAPSHOT_URL = "https://ais.openwaters.io/v1/vessels";
 const AIS_PROVIDER = "Open Waters AIS (AISHub)";
 const AIS_UA = "ggferry-board/1.0 (https://ggferry-board-ob8c.web.app)"; // Open Waters requires one
 // The stream is websocket-only and wants a long-lived connection, which an HTTP function
@@ -482,6 +483,28 @@ async function learnSbFleet(names) {
   await sbFleetDoc().set({ names: [...seen].filter((n) => !L.SB_FLEET.includes(n)) }, { merge: true });
 }
 
+function applyAis(state, msg, extra, sbNames) {
+  // Golden Gate's boats as before: only inside the central Bay box.
+  const { latitude: lat, longitude: lon } = msg.MetaData || {};
+  if ((!sbNames || lat == null || L.inBox(lat, lon)) && L.applyAisMessage(state, msg, extra)) state.dirty = true;
+  if (sbNames && L.applyFleetAisMessage(state.sb, msg, sbNames)) state.dirty = true;
+}
+
+// Open Waters sends each boat's position about every 5 minutes, so one can fall in the gap between
+// two listener runs and the board would show it 10+ minutes stale. Each run starts from Open Waters'
+// snapshot of the latest positions (older reports than ours are ignored).
+async function aisSnapshot(key, state, extra, sbNames) {
+  const [[aLat, aLon], [bLat, bLon]] = sbNames ? L.AIS_BOX : L.BAY_BOX;
+  const box = [Math.min(aLat, bLat), Math.min(aLon, bLon), Math.max(aLat, bLat), Math.max(aLon, bLon)].join(",");
+  try {
+    const res = await fetch(`${AIS_SNAPSHOT_URL}?bbox=${box}&max_age=30m`, { headers: { "User-Agent": AIS_UA, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const feats = (await res.json()).features || [];
+    for (const f of feats) { const msg = L.snapshotToAisMessage(f); if (msg) applyAis(state, msg, extra, sbNames); }
+    return feats.length;
+  } catch (err) { console.error("ais snapshot", err.message); return 0; }
+}
+
 const LISTEN_SECONDS = 280; // of each 5-minute slot; the function times out at 300
 function listenAis(key, state, extra, until, sbNames) {
   return new Promise((resolve) => {
@@ -508,10 +531,7 @@ function listenAis(key, state, extra, until, sbNames) {
         if (msg.error) { console.error("ais stream", msg.error); return done("error"); }
         if (msg.MessageType === "SubscriptionConfirmation") return;
         state.heard++;
-        // Golden Gate's boats as before: only inside the central Bay box.
-        const { latitude: lat, longitude: lon } = msg.MetaData || {};
-        if ((!sbNames || lat == null || L.inBox(lat, lon)) && L.applyAisMessage(state, msg, extra)) state.dirty = true;
-        if (sbNames && L.applyFleetAisMessage(state.sb, msg, sbNames)) state.dirty = true;
+        applyAis(state, msg, extra, sbNames);
       } catch (err) { console.error("ais stream message", err); }
     };
     ws.onerror = (e) => { console.error("ais stream", e && e.message); done("error"); };
@@ -551,6 +571,7 @@ exports.aisListener = onSchedule(
     const flusher = setInterval(() => { if (state.dirty) save().catch((e) => console.error("save", e)); }, 20000);
     const until = Date.now() + LISTEN_SECONDS * 1000;
     let why, tries = 0;
+    const snapped = await aisSnapshot(key, state, extra, sbNames);
     try {
       // Reconnect if the server closes, but slowly and only a few times: Open Waters allows 20
       // connects a minute and penalises tight reconnect loops.
@@ -563,7 +584,7 @@ exports.aisListener = onSchedule(
       clearInterval(flusher);
       await save();
     }
-    console.log(`aisListener: ${why}, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries and ${Object.keys(state.sb.fixes).length} SF Bay Ferry boats`);
+    console.log(`aisListener: ${why}, ${snapped} in snapshot, heard ${state.heard} messages, tracking ${Object.keys(state.fixes).length} GG ferries and ${Object.keys(state.sb.fixes).length} SF Bay Ferry boats`);
   }
 );
 
