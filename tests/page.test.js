@@ -76,6 +76,17 @@ test("Golden Gate sailings from closed Gate C show Gate B", async (b) => {
   await ctx.close();
 });
 
+test("tomorrow's sailings into San Francisco show Gate B, not the timetable's closed Gate C", async (b) => {
+  const { p, ctx } = await open(b, "larkspur");
+  await pickDir(p, "Larkspur");
+  await p.click('#daytog [data-day="tomorrow"]');
+  await tick(p, 500);
+  const items = await p.$$eval("#board li.dep, #board .nextcard", (ls) => ls.map((li) => li.textContent.replace(/\s+/g, " ").trim()));
+  assert.ok(items.length > 3, "tomorrow's Larkspur sailings listed");
+  for (const x of items) assert.ok(/Gate B[^·]*\(not C\)/.test(x), `arrival gate change not shown: ${x}`);
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December

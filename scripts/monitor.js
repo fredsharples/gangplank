@@ -112,6 +112,8 @@ async function main() {
     if (!r.gone && boat && !r.text.includes(boat)) add("warn", `${where} ${at(r)}: ${boat} is assigned but the row doesn't name it: "${r.text.slice(0, 90)}"`);
     if (boat && /no live data/.test(r.text)) add("error", `${where} ${at(r)}: says "no live data" though ${boat} is assigned`);
     if (!r.gone && !r.live && r.gate && closed.has(r.gate) && !new RegExp(`\\(not ${r.gate}\\)|timetable says ${r.gate}|alert says`).test(r.text)) add("error", `${where} ${at(r)}: from closed Gate ${r.gate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
+    // Into a closed gate: today's rows and Tomorrow's (Tomorrow's once left out "at Gate B (not C)").
+    if (!r.gone && r.arrgate && closed.has(r.arrgate) && !new RegExp(`\\(not ${r.arrgate}\\)|timetable says ${r.arrgate}`).test(r.text)) add("error", `${where} ${at(r)}: into closed Gate ${r.arrgate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
     // "Under way" with an arrival already well past: a leg that's over (e.g. SF -> Tiburon on a loop
     // that carries on to Angel Island) still shown as on the water.
     const arr = r.live && r.text.match(/Arriving [A-Za-z .]+?~(\d{1,2}):(\d{2}) (AM|PM)/);
@@ -147,8 +149,14 @@ async function main() {
           const dir = await p.evaluate((i) => document.querySelectorAll("#dirs button")[i]?.textContent.trim(), d);
           for (const o of out) add("error", `${route} ${dir}: text runs off the screen: "${o}"`);
           // What each departure row says, against what the server knows about that sailing.
-          const rows = await p.$$eval("[data-trip]", (ls) => ls.map((li) => ({ trip: li.dataset.trip, gate: li.dataset.gate, gone: li.classList.contains("gone"), live: li.classList.contains("live"), text: li.textContent.replace(/\s+/g, " ").trim() })));
-          for (const r of rows) checkRow(`${route} ${dir}`, r);
+          const readRows = () => p.$$eval("[data-trip]", (ls) => ls.map((li) => ({ trip: li.dataset.trip, gate: li.dataset.gate, arrgate: li.dataset.arrgate, gone: li.classList.contains("gone"), live: li.classList.contains("live"), tmrw: li.classList.contains("tmrw"), text: li.textContent.replace(/\s+/g, " ").trim() })));
+          for (const r of await readRows()) if (!r.tmrw) checkRow(`${route} ${dir}`, r);
+          // Tomorrow's timetable: only the gate checks apply (no boats yet).
+          await p.evaluate(() => document.querySelector('#daytog [data-day="tomorrow"]')?.click());
+          await p.waitForTimeout(400);
+          for (const r of await readRows()) if (r.tmrw) checkRow(`${route} ${dir} tomorrow`, { ...r, trip: `tomorrow:${r.trip}` });
+          await p.evaluate(() => document.querySelector('#daytog [data-day="today"]')?.click());
+          await p.waitForTimeout(400);
           const shown = await p.textContent("#board").catch(() => "");
           if (/Loading the schedule/.test(shown)) add("error", `${route} ${dir}: schedule never loaded`);
         }
