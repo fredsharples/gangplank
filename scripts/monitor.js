@@ -40,7 +40,17 @@ async function main() {
   let ggAlerts = [];
   try {
     const routes = (sched?.routes || []).filter((r) => r.operator === "GF").map((r) => ({ id: r.id, terminals: [...new Set(r.directions.flatMap((d) => [d.from, d.to]))] }));
-    ggAlerts = L.parseGgFerryAlerts(await get(GG_ALERTS, false), routes);
+    const ggHtml = await get(GG_ALERTS, false);
+    ggAlerts = L.parseGgFerryAlerts(ggHtml, routes);
+    // Sailings the page's rider alerts put on buses today: the board should show them as buses
+    // (Monday 12/21's Tiburon list was on the page only, and the board missed it).
+    if (sched && alerts) {
+      const names = [...new Set(sched.routes.flatMap((r) => r.directions.flatMap((d) => [d.from, d.to])))];
+      const want = Object.keys(L.bulletinChanges(sched, L.pageRiderAlerts(ggHtml, names)).buses);
+      const have = new Set(Object.keys(alerts.buses?.[sched.serviceDate] || {}));
+      const missing = want.filter((k) => !have.has(k));
+      if (missing.length) add("error", `${missing.length} sailings Golden Gate's rider alerts put on buses today aren't shown as buses: ${missing.join(", ")}`);
+    }
   } catch (err) { add("warn", `Golden Gate alerts page: ${err.message}`); }
   if (alerts) {
     const onBoard = new Set(alerts.alerts.map((a) => a.id));

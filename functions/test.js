@@ -886,4 +886,23 @@ assert.ok(!L.fromBoard({}), "a script with neither");
   assert.equal(L.fleetName("GOLDEN GATE"), "GOLDEN GATE");
   assert.equal(L.fleetName("ZALOPHUS"), "ZALOPHUS", "other names as they are");
 }
+// Rider alerts on goldengate.org's page itself, two days in one alert, with "Delayed to", "delayed
+// departure to" and "Departs earlier at" (Tiburon, 20-21 Dec: Monday's list was on the page only).
+{
+  const item = `<div class="alert-item"><p><b>12/20 &amp; 12/21 GGFerry Tiburon Service Disruptions</b></p>
+<p>1. Rider Alert!&nbsp;Sunday, 12/20 Golden Gate Ferry Tiburon service disruptions. Bus trips can take up to 55 minutes.</p>
+<p>TIBURON - SAN FRANCISCO<br />12:55 PM via ferry<br />2:45 PM Delayed to 3pm via bus<br />5:15 PM Departs earlier at 5:10pm via bus</p>
+<p>More info <a href="https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/436fbc5?reqfrom=share">here &gt;</a></p>
+<p>2. Rider Alert!&nbsp;Monday, 12/21<br /><br />Golden Gate Ferry Tiburon service disruptions.</p>
+<p><strong>TIBURON - SAN FRANCISCO</strong><br /><strong>6:50 AM via bus<br />9:35AM Delayed to 9:55 AM via bus</strong><br />1:15 PM via ferry<br />&nbsp;<br />
+<strong>SAN FRANCISCO - TIBURON</strong><br /><strong>7:30 AM delayed departure to 7:40 via Bus</strong><br />12:25 PM delayed departure to 12:30pm via Bus<br />3:50 PM via ferry</p></div>`;
+  const page = `${item}<div>other</div>${item}`; // listed under two routes: read once
+  const [sun, mon, more] = L.pageRiderAlerts(page, ["San Francisco", "Tiburon"], "https://www.goldengate.org/service-alerts/");
+  assert.equal(more, undefined, "one per day");
+  assert.deepEqual([sun.month, sun.day, sun.url], [12, 20, "https://content.govdelivery.com/accounts/CAGOLDEN/bulletins/436fbc5"]);
+  assert.deepEqual(sun.sailings.map((x) => [x.dep, x.mode, x.leaves ?? null]), [[775, "ferry", null], [885, "bus", 900], [1035, "bus", 1030]]);
+  assert.deepEqual([mon.month, mon.day, mon.url], [12, 21, "https://www.goldengate.org/service-alerts/"]);
+  assert.deepEqual(mon.sailings.map((x) => [x.from, x.dep, x.mode, x.leaves ?? null]),
+    [["TIBURON", 410, "bus", null], ["TIBURON", 575, "bus", 595], ["TIBURON", 795, "ferry", null], ["SAN FRANCISCO", 450, "bus", 460], ["SAN FRANCISCO", 745, "bus", 750], ["SAN FRANCISCO", 950, "ferry", null]]);
+}
 console.log("all tests passed");

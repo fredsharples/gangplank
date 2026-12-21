@@ -414,7 +414,8 @@ async function busSailings() {
     const key = `bulletins ${page.at}`; // read the bulletins again whenever the page is fetched again
     for (const k of cache.keys()) if (k.startsWith("bulletins ") && k !== key) cache.delete(k);
     const { bulletins } = await cached(key, GG_PAGE_MAX_AGE_MIN * 60, async () => {
-      const out = [];
+      // The page's own rider alerts first, so a bulletin for the same day (with bus pickup spots) wins.
+      const out = L.pageRiderAlerts(page.html, names, GG_ALERTS_PAGE).filter((b) => b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null));
       for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
         try {
           const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);

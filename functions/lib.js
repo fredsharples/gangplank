@@ -767,11 +767,20 @@ function parseBusBulletin(html, terminals = []) {
     const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(.+)$/i);
     if (!t || !route) continue;
     const dep = (+t[1] % 12 + (t[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +t[2], rest = t[4];
-    const mode = /cancel/i.test(rest) ? "cancelled" : /^added\b/i.test(rest) ? "added" : (rest.match(/^(?:(?:via|by)\s+)?(bus|ferry)\b/i) || [])[1]?.toLowerCase();
+    // "via bus" may come after a new time: "9:35AM Delayed to 9:55 AM via bus".
+    const mode = /cancel/i.test(rest) ? "cancelled" : /^added\b/i.test(rest) ? "added"
+      : ((rest.match(/^(?:(?:via|by)\s+)?(bus|ferry)\b/i) || rest.match(/\b(?:via|by)\s+(bus|ferry)\b/i) || [])[1] || "").toLowerCase();
     if (!mode) continue;
-    // A stated time after the listed one, within 12 hours of it ("departing 8:15" has no AM/PM).
+    // A stated time after the listed one, within 12 hours of it ("arriving at 9:10" has no AM/PM).
     const later = (re) => { const m = rest.match(re); if (!m) return null; const x = (+m[1] % 12) * 60 + +m[2]; return [x, x + 720].find((v) => v >= dep) ?? null; };
-    const leaves = later(/depart(?:ing|s)?\s+(?:at\s+)?(\d{1,2}):(\d{2})/i), arr = later(/arriv(?:ing|es)?\s+(?:in\s+[A-Za-z .]+?\s+)?(?:at\s+)?(\d{1,2}):(\d{2})/i);
+    // When it leaves instead: "departing 8:15", "Delayed to 9:55 AM", "delayed departure to 7:40",
+    // "Departs earlier at 5:10pm". AM/PM if given, else the reading nearest the listed time.
+    // "3pm" with no minutes counts only with its am/pm.
+    const mv = rest.match(/(?:delayed(?:\s+departure)?\s+to|depart(?:ing|s|ure)?(?:\s+(?:earlier|later))?(?:\s+(?:at|to))?)\s+(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?\s*m?\b/i);
+    const moved = mv && (mv[2] != null || mv[3]) ? mv : null;
+    const at = moved && (+moved[1] % 12) * 60 + +(moved[2] || 0);
+    const leaves = !moved ? null : moved[3] ? at + (/p/i.test(moved[3]) ? 720 : 0) : [at, at + 720].sort((a, b) => Math.abs(a - dep) - Math.abs(b - dep))[0];
+    const arr = later(/arriv(?:ing|es)?\s+(?:in\s+[A-Za-z .]+?\s+)?(?:at\s+)?(\d{1,2}):(\d{2})/i);
     sailings.push({ ...route, dep, mode, ...(leaves != null ? { leaves } : {}), ...(arr != null ? { arr } : {}) });
   }
   const pickups = [];
@@ -783,6 +792,21 @@ function parseBusBulletin(html, terminals = []) {
   }
   const mm = lines.join(" ").match(/up to (\d+) minutes/i);
   return { month: +dm[1], day: +dm[2], sailings, pickups, maxMin: mm ? +mm[1] : null };
+}
+// Rider alerts written out on goldengate.org's Service Alerts page itself, not only in a linked
+// bulletin (Monday 12/21's Tiburon bus list was on the page alone). An alert can cover several days
+// ("1. Rider Alert! Sunday, 12/20 ... 2. Rider Alert! Monday, 12/21 ..."): one bulletin per day.
+function pageRiderAlerts(html, terminals = [], url = null) {
+  const out = [], seen = new Set(); // the same alert sits under every route it concerns
+  for (const m of String(html || "").matchAll(/<div class="alert-item">([\s\S]*?)<\/div>/g)) {
+    for (const part of m[1].split(/(?=<p>(?:\s|&nbsp;)*(?:\d+\.\s*)?Rider Alert)/i)) {
+      if (!/Rider Alert/i.test(part)) continue;
+      const b = parseBusBulletin(part, terminals);
+      const k = b && JSON.stringify([b.month, b.day, b.sailings]);
+      if (b && b.sailings.length && !seen.has(k)) { seen.add(k); out.push({ ...b, url: (part.match(/href="(https:\/\/content\.govdelivery\.com[^"?]+)/) || [])[1] || url }); }
+    }
+  }
+  return out;
 }
 // What the bulletins for a built schedule's day say about its sailings.
 // -> { buses: key -> { from, to, dep, sched, pickup, maxMin, url }, changes: key -> { mode, ... } }
@@ -1511,7 +1535,7 @@ function fromBoard(headers) {
 }
 
 module.exports = {
-  fromBoard, BOARD_HOSTS, fleetName, decodeEntities, tidyText, swiftlyPredictions,
+  fromBoard, BOARD_HOSTS, fleetName, pageRiderAlerts, decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
