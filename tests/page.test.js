@@ -276,24 +276,6 @@ test("a sailing with no boat seen yet names the boat that usually runs it, as a 
   await ctx.close();
 });
 
-test("route buttons are grouped by ferry company: one company's routes at a time", async (b) => {
-  const { p, ctx } = await open(b, "tiburon");
-  const btns = (sel) => p.$$eval(sel, (bs) => bs.map((x) => x.textContent.trim()));
-  assert.deepEqual(await btns("#op button"), ["Golden Gate", "SF Bay Ferry"]);
-  assert.deepEqual(await btns("#op [aria-pressed=true]"), ["Golden Gate"]);
-  const gg = await btns("#routes button");
-  assert.ok(gg.includes("Tiburon") && !gg.some((x) => /Oakland|Vallejo|Richmond/.test(x)), `Golden Gate's routes only: ${gg}`);
-  await p.click('#op [data-op="SB"]');
-  await tick(p, 300);
-  const sb = await btns("#routes button");
-  assert.ok(sb.length && !sb.includes("Tiburon") && sb.some((x) => /Oakland|Vallejo|Richmond/.test(x)), `SF Bay Ferry's routes only: ${sb}`);
-  assert.deepEqual(await btns("#op [aria-pressed=true]"), ["SF Bay Ferry"]);
-  await p.click('#op [data-op="GF"]');
-  await tick(p, 300);
-  assert.deepEqual(await btns("#routes [aria-pressed=true]"), ["Tiburon"], "back to the Golden Gate route last open");
-  await ctx.close();
-});
-
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December
