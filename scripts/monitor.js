@@ -106,8 +106,10 @@ async function main() {
   // (the page then shows them as "Departed · no live data").
   if (sched && vessels) {
     const ran = vessels.tripsRun || {}, seen = new Set(), missed = [];
+    // Sailings Golden Gate ran by bus or cancelled have no boat to record.
+    const noFerry = new Set([...Object.keys(alerts?.buses?.[sched.serviceDate] || {}), ...Object.entries(alerts?.changes?.[sched.serviceDate] || {}).filter(([, c]) => c.mode === "cancelled").map(([k]) => k)].map((k) => k.split("|")[0]));
     for (const r of sched.routes.filter((x) => x.operator === "GF")) for (const d of r.directions) for (const t of d.trips) {
-      if (seen.has(t.tripId)) continue;
+      if (seen.has(t.tripId) || noFerry.has(t.tripId)) continue;
       seen.add(t.tripId);
       if (t.arr < now.minutes - 10 && t.dep > 5 * 60 && !ran[t.tripId]) missed.push(`${r.id} ${d.from.split(" ")[0]} ${hm(t.dep)}`);
     }
