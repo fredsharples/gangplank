@@ -465,7 +465,8 @@ async function storedAisFixes() {
   const snap = await vesselDoc().get();
   const d = snap.exists ? snap.data() : {};
   const cutoff = Date.now() - FIX_MAX_AGE_MIN * 60 * 1000;
-  const vessels = Object.values(d.fixes || {}).filter((v) => Date.parse(v.time) >= cutoff);
+  // Saved before a garbled broadcast name was caught ("MARIN BA-0"): shown by fleet name.
+  const vessels = Object.values(d.fixes || {}).filter((v) => Date.parse(v.time) >= cutoff).map((v) => ({ ...v, name: L.fleetName(v.name) }));
   return { vessels, sbFixes: Object.values(d.sbFixes || {}), listenerUpdatedAt: d.updatedAt || null };
 }
 
