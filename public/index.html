@@ -557,6 +557,9 @@ function renderBoard() {
   // Question 3: which boat, and (for the next sailing) where it is now.
   const vessel = (r, full) => {
     const b = r.p?.boat;
+    // No boat seen on it yet: the one that usually runs it, if there is one, as a guess.
+    const usually = !b && !r.gone && state.vessels?.usual?.[r.t.tripId];
+    if (!b && usually) return full ? `<span class="mute">Usually ${esc(usually)}</span><span class="sub">Not seen on it yet; confirmed once the boat reports its position</span>` : `<span class="mute">usually ${esc(usually)}</span>`;
     if (!b) return full ? `<span class="mute">Not known yet (shows once the boat reports its position)</span>` : "";
     if (!full) return boatLink(b);
     if (r.p.approaching) { const st = r.p.approaching; return `${boatLink(b)}<span class="sub">${esc(`on its way: ${st.km < 0.3 ? "arriving at" : `${mi(st.km)} from`} ${short(st.name)}, due ${fmtMin(st.eta)} ${ampm(st.eta)}`)}</span>`; }
@@ -677,6 +680,8 @@ function routeAlerts(route) {
   const list = opAlerts(route);
   if (!route) return list;
   const mine = terminalsOf(route);
+  const opRoutes = (state.schedule?.routes || []).filter((r) => r.operator === route.operator);
+  const hubs = opRoutes.length > 1 ? terminalsOf(opRoutes[0]).filter((t) => opRoutes.every((r) => terminalsOf(r).includes(t))) : [];
   // Longest names first, so "South San Francisco" isn't read as "San Francisco".
   const names = (state.schedule?.routes || []).filter((r) => r.operator === route.operator).flatMap((r) => terminalsOf(r).flatMap((t) => termWords(t).map((w) => [w.toLowerCase(), t])))
     .sort((a, b) => b[0].length - a[0].length);
@@ -686,7 +691,10 @@ function routeAlerts(route) {
     let text = ` ${a.header || ""} ${a.description || ""} `.toLowerCase().replace(/[^a-z0-9]+/g, " ");
     const named = new Set();
     for (const [w, t] of names) { const k = ` ${w.replace(/[^a-z0-9]+/g, " ")} `; if (text.includes(k)) { named.add(t); text = text.split(k).join(" | "); } }
-    return !named.size || mine.some((t) => named.has(t));
+    // San Francisco is on every route: an alert that names it along with another terminal (the
+    // Tiburon bus alert, "SAN FRANCISCO - TIBURON") is about that other one, not every route.
+    const own = [...named].filter((t) => !hubs.includes(t));
+    return !named.size || (own.length ? mine.some((t) => own.includes(t)) : mine.some((t) => named.has(t)));
   });
 }
 // NWS advisories for the waters the route crosses (north or south of the Bay Bridge).

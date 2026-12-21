@@ -1047,11 +1047,14 @@ function cutLine(line, stopXys) {
 // boat has run a trip, no other boat can be matched to it (GG often swaps boats between blocks, so
 // the timetable's block isn't always the boat that sails it).
 const RAN_KEEP_MIN = 6 * 60;
+const FIRST_LOOKAHEAD_MIN = 60; // a boat heading in is matched to a terminal's first sailing this far ahead
 const MAX_MATCH_LATE_MIN = 25; // a boat further behind than this is treated as not on that run
 // skip: tripIds no boat can be on (sailings Golden Gate has replaced with buses).
 // usual (Map sailingKey -> { mmsi: days seen running it }, from past days' logs): the boat that
 // normally runs each sailing, our best guess when today's data is thin.
-function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map(), skip = new Set(), usual = new Map()) {
+// usualOut (optional, {}): filled with tripId -> the MMSI that usually runs each sailing (usualBoat),
+// for the board to name as a guess where no boat is seen on it yet.
+function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map(), ran = new Map(), skip = new Set(), usual = new Map(), usualOut = null) {
   for (const [id, r] of ran) if (now - r.at > RAN_KEEP_MIN * 60000) ran.delete(id);
   const ranByOther = (tripId, mmsi) => { const r = ran.get(tripId); return !!r && r.mmsi !== mmsi; };
   const { minutes } = pacificNow(now);
@@ -1074,6 +1077,7 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       dep: times[0][1], arr: times[times.length - 1][0], from: stops[0], to: stops[stops.length - 1] });
   }
   const trips = [...whole.values()].filter((t) => !skip.has(t.tripId));
+  if (usualOut) for (const t of trips) { const m = usualBoat(usual, sailingKey(t)); if (m) usualOut[t.tripId] = m; }
   const byBlock = {};
   for (const t of trips) if (t.block) (byBlock[t.block] ||= []).push(t);
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);
@@ -1337,8 +1341,11 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     if (Math.abs(((course - bearing + 540) % 360) - 180) > 35) continue;
     const arrive = minutes - v.ageSec / 60 + km / ((v.sog * 1.852) / 60) + DOCKING_MIN;
     const known = memory.get(v.mmsi);
+    // A terminal's first sailing of the day is looked for an hour ahead: boats come out to it early
+    // (SONOMA heading over to Sausalito at 6:30 for the 7:05 showed no boat until 6:35).
+    const firstFrom = (x) => !trips.some((y) => y.from === x.from && y.dep < x.dep);
     const options = trips
-      .filter((x) => x.from === name && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi) && x.dep >= nowFor(x) - 5 && x.dep <= nowFor(x) + 30)
+      .filter((x) => x.from === name && !taken.has(x.tripId) && !ranByOther(x.tripId, v.mmsi) && x.dep >= nowFor(x) - 5 && x.dep <= nowFor(x) + (firstFrom(x) ? FIRST_LOOKAHEAD_MIN : 30))
       .sort((a, b) => a.dep - b.dep);
     const fit = options.filter((x) => fitsRoute(v.name, x));
     const n = options.find((x) => known && x.block === known) || fit.find((x) => usualBoat(usual, sailingKey(x)) === v.mmsi) || fit[0];

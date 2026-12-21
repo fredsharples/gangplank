@@ -341,9 +341,10 @@ const handlers = {
     if (sched) {
       try { await openSailingLog(sched.serviceDate); logOpen = true; } catch (err) { console.error("vessels: sailing log", err); }
     }
+    const usualIds = {}; // tripId -> MMSI of the boat that usually runs it
     const vessels = sched && g
       ? L.trackVessels(g, sched, raw.vessels, new Date(), blockMemory, tripsRun, new Set([...Object.keys((await busSailings())[sched.serviceDate] || {}).map((k) => k.split("|")[0]), ...cancelledToday(sched.serviceDate)]),
-        logOpen ? sailingLog.usual : new Map())
+        logOpen ? sailingLog.usual : new Map(), usualIds)
       : L.trackVessels({ stops: [], shapes: [] }, { routes: [] }, raw.vessels); // still filters to live boats
     if (logOpen) await saveSailingLog().catch((err) => console.error("vessels: save sailing log", err));
     for (const v of vessels) if (v.atGate) (gatesSeen[v.nearest.terminal] ||= {})[v.atGate] = v.time;
@@ -371,7 +372,11 @@ const handlers = {
         await learnSbFleet(boats.map((v) => v.name)).catch((err) => console.error("vessels: fleet names", err));
       } catch (err) { console.error("vessels: 511 boats", err); }
     }
-    return { ...raw, ...(also ? { also } : {}), vessels, gatesSeen, tripsRun: ran, liveWithinMin: L.LIVE_MAX_AGE_MIN, ...(degraded ? { degraded } : {}) };
+    // The usual boat by name (names from boats heard today and the day's log), for sailings the board
+    // has no boat for yet: shown as "usually SONOMA", a guess.
+    const nameOf = new Map([...Object.values(logOpen ? sailingLog.runs : {}).map((r) => [r.mmsi, r.name]), ...raw.vessels.map((v) => [v.mmsi, v.name])]);
+    const usual = Object.fromEntries(Object.entries(usualIds).map(([id, m]) => [id, nameOf.get(m) && L.fleetName(nameOf.get(m))]).filter(([, n]) => n));
+    return { ...raw, ...(also ? { also } : {}), vessels, gatesSeen, tripsRun: ran, usual, liveWithinMin: L.LIVE_MAX_AGE_MIN, ...(degraded ? { degraded } : {}) };
   },
 };
 

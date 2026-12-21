@@ -244,6 +244,38 @@ test("the next-boat card reads 'Leaves now', not 'Leaves Now', at departure time
   await ctx.close();
 });
 
+test("an alert about one route's sailings shows on that route only, not every route via 'San Francisco'", async (b) => {
+  const tib = { id: "gg-999", source: "goldengate.org", header: "12/20 & 12/21 GGFerry Tiburon Service Disruptions Due to Weather", informed: [], periods: [],
+    description: "Rider Alert! Monday, 12/21 Golden Gate Ferry Tiburon service disruptions.\nTIBURON - SAN FRANCISCO 6:50 AM via bus\nSAN FRANCISCO - TIBURON 7:30 AM via bus" };
+  const gate = { id: "gg-998", source: "goldengate.org", header: "12/17 ALL GGFERRY TRIPS FROM SF OUT OF GATE B UNTIL FURTHER NOTICE", description: "", informed: [], periods: [] };
+  const sfOnly = { id: "gg-997", source: "goldengate.org", header: "San Francisco Ferry Building elevator out of service", description: "", informed: [], periods: [] };
+  const override = { alerts: (a) => ({ ...a, alerts: [...a.alerts, tib, gate, sfOnly] }) };
+  const shown = async (route) => { const { p, ctx } = await open(b, route, { override }); const t = await p.textContent("#alist"); await ctx.close(); return t; };
+  const saus = await shown("sausalito"), tibr = await shown("tiburon");
+  assert.ok(!saus.includes("Tiburon Service Disruptions"), "not on Sausalito");
+  assert.ok(tibr.includes("Tiburon Service Disruptions"), "on Tiburon");
+  for (const t of [saus, tibr]) assert.ok(t.includes("OUT OF GATE B") && t.includes("elevator"), "general and SF-only alerts on every route");
+});
+
+test("a sailing with no boat seen yet names the boat that usually runs it, as a guess", async (b) => {
+  const lark = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco").trips;
+  const usual = Object.fromEntries(lark.map((t) => [t.tripId, "NAPA"]));
+  // No Golden Gate boat heard: every upcoming sailing falls back to its usual boat.
+  let { p, ctx } = await open(b, "larkspur", { override: { vessels: (v) => ({ ...v, usual, vessels: v.vessels.filter((x) => x.operator === "SB") }) } });
+  await pickDir(p, "San Francisco");
+  const up = (await rows(p)).filter((x) => !x.gone && !x.live);
+  assert.ok(up.length > 3 && up.every((x) => /usually NAPA/i.test(x.text)), "no boat seen: the usual one, as a guess");
+  assert.match(await p.textContent(".nextcard"), /Usually NAPA.*Not seen on it yet/s);
+  assert.ok((await rows(p)).filter((x) => x.gone).every((x) => !/usually/i.test(x.text)), "not on past sailings");
+  await ctx.close();
+  // A boat seen on (or due for) a sailing wins over the usual one.
+  ({ p, ctx } = await open(b, "larkspur", { override: { vessels: (v) => ({ ...v, usual }) } }));
+  await pickDir(p, "San Francisco");
+  const named = (await rows(p)).filter((x) => !x.gone && /MENDOCINO|GOLDEN GATE/.test(x.text));
+  assert.ok(named.length && named.every((x) => !/usually/i.test(x.text)));
+  await ctx.close();
+});
+
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December

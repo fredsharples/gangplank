@@ -278,6 +278,19 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   assert.equal(ap.next.tripId, "t2");
   assert.equal(ap.approaching, "Sausalito");
   assert.equal(ap.next.estDep, 8 * 60 + 44);
+  // t2 is N's first sailing of the day: a boat heading in is its boat from an hour ahead (SONOMA,
+  // coming over to Sausalito at 6:30 for the 7:05), not only from 30 min.
+  const early = new Date("2026-11-30T15:45:00Z"); // 7:45, t2 at 8:40 is 55 min away
+  const [ea] = L.trackVessels(g2, s2, [fix({ mmsi: "3", name: "NAPA", lat: 37.88, sog: 12, cog: 0, time: early.toISOString() })], early);
+  assert.equal(ea.next?.tripId, "t2", "first sailing from N, 55 min ahead");
+  // S's first sailing is t1 at 8:00; t3 at 9:20 isn't a first sailing, so 55 min ahead is too early.
+  const early3 = new Date("2026-11-30T16:25:00Z"); // 8:25
+  const [e3] = L.trackVessels(g2, s2, [fix({ mmsi: "3", name: "NAPA", lat: 37.82, sog: 12, cog: 180, time: early3.toISOString() })], early3, new Map(), new Map([["t1", { mmsi: "1", name: "MARIN", at: early3.getTime() }]]));
+  assert.equal(e3.next, null, "not t3, 55 min ahead");
+  // The boat that usually runs each sailing, for the board to name as a guess.
+  const usualOut = {};
+  L.trackVessels(g2, s2, [], early, new Map(), new Map(), new Set(), new Map([["Sausalito>San Francisco@520", { 7: 3, 8: 1 }]]), usualOut);
+  assert.deepEqual(usualOut, { t2: "7" }, "t2 usually boat 7 (3 of 4 days)");
   // Same boat heading away from N: not coming in to start t2.
   assert.equal(L.trackVessels(g2, s2, [fix({ mmsi: "3", lat: 37.88, sog: 12, cog: 180, time: a4.toISOString() })], a4, new Map(), new Map(r4))[0].approaching, undefined);
 }
