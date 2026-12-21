@@ -294,16 +294,6 @@ test("route buttons are grouped by ferry company: one company's routes at a time
   await ctx.close();
 });
 
-test("a boat assumed to have left (quiet since at the dock) isn't shown 'under way · 0.0 kn'", async (b) => {
-  const quiet = (v) => ({ ...v, vessels: v.vessels.map((x) => x.name !== "MENDOCINO" ? x : { ...x, sog: 0, state: "docked", trip: { ...x.trip, assumed: true } }) });
-  const { p, ctx } = await open(b, "larkspur", { override: { vessels: quiet } });
-  await pickDir(p, "San Francisco");
-  const live = (await rows(p)).find((x) => x.live && x.text.includes("MENDOCINO"));
-  assert.ok(live, "assumed under way");
-  assert.doesNotMatch(live.text, /0\.0 kn/);
-  await ctx.close();
-});
-
 test("a boat tied up at a closed gate shows both facts (MENDOCINO at Gate C, alert says Gate B)", async (b) => {
   const lk = api.schedule.routes.find((r) => r.id === "LSSF").directions.find((d) => d.from === "San Francisco");
   const nowMin = (AT.getUTCHours() * 60 + AT.getUTCMinutes() - 8 * 60 + 1440) % 1440; // Pacific, December

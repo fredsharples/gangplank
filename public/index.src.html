@@ -582,7 +582,7 @@ function renderBoard() {
     const { t, p } = r, b = p.boat, ag = arrGate(t), nx = b.next;
     return `<li class="dep live" data-trip="${esc(t.tripId)}" data-gate="${esc(t.gate || "")}" data-arrgate="${esc(t.arrGate || "")}">
       <div class="t num">${fmtMin(t.dep)}<small>${ampm(t.dep)}</small></div>
-      <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip?.assumed ? `last heard at the dock ${hhmm(b.time)}; assumed to have left on time` : b.trip?.atStop ? `tied up at ${short(b.trip.atStop)}` : b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null && !b.trip?.assumed ? ` · ${b.sog.toFixed(1)} kn` : ""}
+      <div class="mid"><div class="exp">${expected(r)}</div>${boatLink(b)} · ${esc(b.trip?.assumed ? `last heard at the dock ${hhmm(b.time)}; assumed to have left on time` : b.trip?.atStop ? `tied up at ${short(b.trip.atStop)}` : b.trip ? `${b.trip.remainingKm < 0.3 ? "arriving at" : `${mi(b.trip.remainingKm)} from`} ${short(b.trip.to)}` : boatWhere(b))}${b.sog != null ? ` · ${b.sog.toFixed(1)} kn` : ""}
         ${ag ? `<span class="boat">Docks at ${gateHtml(ag, !!ag.was)}</span>` : ""}
         ${nx ? `<span class="boat">Then ${fmtMin(nx.dep)} ${ampm(nx.dep)} to ${esc(runDest(nx))}${nx.depDelay >= 2 ? `, leaving ~${fmtMin(nx.estDep)} (${nx.depDelay} min late)` : ""}</span>` : ""}</div>
       <div class="st"><span class="in">${b.trip?.atStop ? `At ${esc(short(b.trip.atStop))}` : "Under way"}</span><span class="sub">${esc(isStale(b) ? lastReported(b) : `fix ${ago(b.time)}`)}</span></div></li>`;
