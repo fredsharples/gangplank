@@ -1047,6 +1047,7 @@ function cutLine(line, stopXys) {
 // boat has run a trip, no other boat can be matched to it (GG often swaps boats between blocks, so
 // the timetable's block isn't always the boat that sails it).
 const RAN_KEEP_MIN = 6 * 60;
+const EARLY_DEP_MIN = 5, MAX_KM_PER_MIN = 1.2; // boats leave at most a few minutes early, and none tops ~39 kn
 const FIRST_LOOKAHEAD_MIN = 60; // a boat heading in is matched to a terminal's first sailing this far ahead
 const MAX_MATCH_LATE_MIN = 25; // a boat further behind than this is treated as not on that run
 // skip: tripIds no boat can be on (sailings Golden Gate has replaced with buses).
@@ -1158,6 +1159,10 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       if (!line || m < t.dep - 10 || m > t.arr + 60 || (ranByOther(t.tripId, v.mmsi) && !leftHere) || !leftConsistent(v, t, nowFor(t))) continue;
       const p = project(line, v.xy, 0, course != null && v.sog >= 3 ? course : null);
       if (!p || p.d > (leftOnTime(v, t) ? 2 : 0.8)) continue;
+      // Not further along than it could have sailed since leaving (at most a few minutes early):
+      // MARIN, idling off the SF Ferry Building at 9:20, was taken for the 9:25 from Larkspur,
+      // "arriving".
+      if (p.along > Math.max(0, m - (t.dep - EARLY_DEP_MIN)) * MAX_KM_PER_MIN + 1) continue;
       const f = Math.max(0, Math.min(1, (m - t.dep) / Math.max(1, t.arr - t.dep)));
       const behindKm = line.total * f - p.along; // negative = ahead of schedule
       // Boats repositioning between terminals (no passengers, not in the timetable) follow the same
