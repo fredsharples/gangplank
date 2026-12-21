@@ -351,8 +351,8 @@ const handlers = {
     // RAN_KEEP_MIN, which turned the morning's sailings into "no live data" by mid-afternoon), plus
     // anything matched since it was saved.
     const ran = {
-      ...Object.fromEntries(Object.entries(logOpen ? sailingLog.runs : {}).map(([id, r]) => [id, r.name || r.mmsi])),
-      ...Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name || r.mmsi])),
+      ...Object.fromEntries(Object.entries(logOpen ? sailingLog.runs : {}).map(([id, r]) => [id, r.name ? L.fleetName(r.name) : r.mmsi])),
+      ...Object.fromEntries([...tripsRun].map(([id, r]) => [id, r.name ? L.fleetName(r.name) : r.mmsi])),
     };
     // Without the timetable (e.g. the first request after a cold start, if the feed failed) boats
     // can't be matched to sailings: say so, so the page retries and nothing caches this answer.

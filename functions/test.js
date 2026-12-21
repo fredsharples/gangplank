@@ -875,4 +875,15 @@ assert.ok(L.fromBoard({ referer: "https://gangplank.io/?route=LSSF" }), "older b
 assert.ok(L.fromBoard({ referer: "https://ggferry-board-ob8c.web.app/" }));
 assert.ok(!L.fromBoard({ referer: "https://example.com/" }));
 assert.ok(!L.fromBoard({}), "a script with neither");
+// A garbled broadcast name ("MARIN BA-0", 20 Dec) doesn't replace a known boat's fleet name.
+{
+  const st = { known: { 366969980: "MARIN" }, fixes: {} };
+  const m = { MessageType: "PositionReport", MetaData: { MMSI: 366969980, ShipName: "MARIN BA-0", latitude: 37.9, longitude: -122.5, time_utc: "2026-12-21 03:00:00 +0000 UTC" },
+    Message: { PositionReport: { Sog: 5, Cog: 90, TrueHeading: 90, Latitude: 37.9, Longitude: -122.5 } } };
+  assert.equal(L.applyAisMessage(st, m), true);
+  assert.equal(st.fixes["366969980"].name, "MARIN");
+  assert.equal(L.fleetName("MARIN BA-0"), "MARIN");
+  assert.equal(L.fleetName("GOLDEN GATE"), "GOLDEN GATE");
+  assert.equal(L.fleetName("ZALOPHUS"), "ZALOPHUS", "other names as they are");
+}
 console.log("all tests passed");

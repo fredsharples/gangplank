@@ -521,6 +521,13 @@ const BAY_BOX = [[37.775, -122.53], [37.965, -122.38]];
 
 const normName = (s) => String(s || "").replace(/^(M\/?V|M\/?S|MV|MS)\s+/i, "").replace(/\s+/g, " ").trim().toUpperCase();
 
+// A Golden Gate boat's fleet name from a garbled one ("MARIN BA-0" -> "MARIN"), for names already
+// recorded; anything else as it is.
+function fleetName(name) {
+  const n = normName(name);
+  return GG_FLEET.includes(n) ? n : GG_FLEET.find((f) => n.startsWith(`${f} `)) || name;
+}
+
 function isGgVessel(name, mmsi, extraMmsis = []) {
   if (extraMmsis.includes(String(mmsi))) return true;
   return GG_FLEET.includes(normName(name));
@@ -594,6 +601,9 @@ function applyAisMessage(state, msg, extra = []) {
   if (!v) return false;
   if (v.name && isGgVessel(v.name, v.mmsi, extra)) state.known[v.mmsi] = v.name;
   if (!(v.mmsi in state.known) && !extra.includes(v.mmsi)) return false;
+  // The name a boat broadcasts can come through garbled ("MARIN BA-0", 20 Dec): once its MMSI is
+  // known, it goes by its fleet name.
+  if (state.known[v.mmsi] && !GG_FLEET.includes(v.name)) v.name = state.known[v.mmsi];
   v.name ||= state.known[v.mmsi] || "";
   const prev = state.fixes[v.mmsi];
   if (prev && Date.parse(v.time) < Date.parse(prev.time)) return false; // an older report (a snapshot replay)
@@ -1501,7 +1511,7 @@ function fromBoard(headers) {
 }
 
 module.exports = {
-  fromBoard, BOARD_HOSTS, decodeEntities, tidyText, swiftlyPredictions,
+  fromBoard, BOARD_HOSTS, fleetName, decodeEntities, tidyText, swiftlyPredictions,
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,

@@ -9,6 +9,7 @@ const L = require("../functions/lib");
 const SITE = process.env.SITE || "https://ggferry-board-ob8c.web.app";
 const GG_ALERTS = "https://www.goldengate.org/service-alerts/";
 const SPAULDING = ["MARIN", "SONOMA", "SAN FRANCISCO"];
+const GG_FLEET = ["DEL NORTE", "MENDOCINO", "NAPA", "GOLDEN GATE", "MARIN", "SONOMA", "SAN FRANCISCO", "LIWA"];
 const findings = [];
 const add = (level, what) => findings.push({ level, what });
 const hm = (m) => (m == null ? "-" : `${Math.floor(m / 60) % 24}:${String(Math.round(m) % 60).padStart(2, "0")}`);
@@ -53,6 +54,9 @@ async function main() {
   // --- boats: AIS-tracked Golden Gate boats and SF Bay Ferry's reported ones ---
   if (vessels) {
     if (vessels.degraded) add("error", "/api/vessels is degraded: boats not matched to sailings");
+    // A boat's broadcast name can come through garbled ("MARIN BA-0"): the board should show the fleet name.
+    for (const v of vessels.vessels || []) if ((v.operator || "GF") === "GF" && !GG_FLEET.includes(v.name)) add("error", `Golden Gate boat shown as "${v.name}", not a fleet name`);
+    for (const n of new Set(Object.values(vessels.tripsRun || {}))) if (GG_FLEET.some((f) => String(n).startsWith(`${f} `))) add("error", `a sailing is recorded as run by "${n}", not a fleet name`);
     const vs = vessels.vessels || [];
     const fresh = vs.filter((v) => !v.stale);
     if (!fresh.length && now.minutes > 6 * 60 && now.minutes < 21 * 60) add("warn", "no live boats during service hours");
