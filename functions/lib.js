@@ -1078,7 +1078,9 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
       dep: times[0][1], arr: times[times.length - 1][0], from: stops[0], to: stops[stops.length - 1] });
   }
   const trips = [...whole.values()].filter((t) => !skip.has(t.tripId));
-  if (usualOut) for (const t of trips) { const m = usualBoat(usual, sailingKey(t)); if (m) usualOut[t.tripId] = m; }
+  // Not a boat seen working another block today (SONOMA, on the Sausalito run all day, was the
+  // "usual" boat for Tiburon's 1:15): it can't be in two places.
+  if (usualOut) for (const t of trips) { const m = usualBoat(usual, sailingKey(t)); if (m && !(memory.has(m) && t.block && memory.get(m) !== t.block)) usualOut[t.tripId] = m; }
   const byBlock = {};
   for (const t of trips) if (t.block) (byBlock[t.block] ||= []).push(t);
   for (const b of Object.values(byBlock)) b.sort((a, b) => a.dep - b.dep);

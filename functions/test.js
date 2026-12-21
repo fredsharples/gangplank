@@ -291,6 +291,10 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   const usualOut = {};
   L.trackVessels(g2, s2, [], early, new Map(), new Map(), new Set(), new Map([["Sausalito>San Francisco@520", { 7: 3, 8: 1 }]]), usualOut);
   assert.deepEqual(usualOut, { t2: "7" }, "t2 usually boat 7 (3 of 4 days)");
+  // ...but not while boat 7 is working another block today.
+  const busyOut = {};
+  L.trackVessels(g2, s2, [], early, new Map([["7", "OTHER"]]), new Map(), new Set(), new Map([["Sausalito>San Francisco@520", { 7: 3, 8: 1 }]]), busyOut);
+  assert.deepEqual(busyOut, {}, "not a boat seen on another block today");
   // A boat at S at 8:35, slow, pointing along N -> S: not "arriving" on t2, which leaves N at 8:40
   // (MARIN off the SF Ferry Building at 9:20 was taken for the 9:25 from Larkspur).
   const [idle] = L.trackVessels(g2, s2, [fix({ mmsi: "5", name: "MARIN", lat: 37.801, sog: 3.2, cog: 180, time: a4.toISOString() })], a4, new Map(), new Map(r4));
