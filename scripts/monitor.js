@@ -139,7 +139,9 @@ async function main() {
       if (now.minutes - m > 10) add("error", `${where} ${at(r)}: shown under way, arriving ${arr[1]}:${arr[2]} ${arr[3]}, ${now.minutes - m} min ago: "${r.text.slice(0, 90)}"`);
     }
     // "Arriving San Francisco … Then 10:15 AM to San Francisco": a loop named by its last stop.
-    const into = r.live && r.text.match(/Arriving ([A-Za-z .]+?) ~/);
+    // Only for a loop back to where it started (SF): "Arriving Tiburon ... Then 5:35 PM to Tiburon"
+    // is a real next sailing (SF -> Tiburon again), not a loop named by its last stop.
+    const into = r.live && r.text.match(/Arriving (San Francisco) ~/);
     if (into && new RegExp(`Then \\d{1,2}:\\d{2} [AP]M to ${into[1].trim()}(?![A-Za-z])`).test(r.text)) add("error", `${where} ${at(r)}: next sailing shown as "to ${into[1].trim()}", where the boat is already going: "${r.text.slice(0, 120)}"`);
     if (/\b\d+ min early\b/.test(r.text) && onBoat.has(r.trip)) add("error", `${where} ${at(r)}: a Golden Gate sailing shown early: "${r.text.slice(0, 90)}"`);
   }
