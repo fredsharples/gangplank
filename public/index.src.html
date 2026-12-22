@@ -66,9 +66,14 @@ h1{margin:0;font:italic 700 17px/1.1 var(--head);color:var(--brass);letter-spaci
 .routes{display:flex;gap:6px;margin-top:8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .routes::-webkit-scrollbar{display:none}
 .routes button{flex:none;min-height:42px;padding:4px 16px;border-radius:21px;border:1px solid rgba(184,149,90,.55);background:transparent;color:var(--band-ink);font:700 18px/1 var(--head);white-space:nowrap;cursor:pointer}
-.routes .rsep{flex:none;width:1px;margin:8px 4px;background:rgba(184,149,90,.55)}
+/* The ferry company: pick one, and only its routes show below. */
+/* The ferry company: two full-width tabs on their own row; only that company's routes show below. */
+.ops{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:10px;padding:3px;border-radius:10px;border:1px solid var(--brass);background:rgba(184,149,90,.12)}
+.ops[hidden]{display:none}
+.ops button{min-height:40px;padding:4px 8px;border:0;border-radius:7px;background:transparent;color:var(--band-ink);font:700 16px/1.1 var(--head);white-space:nowrap;cursor:pointer}
+.ops button[aria-pressed=true]{background:var(--brass);color:var(--band)}
 .routes button[aria-pressed=true]{background:var(--band-ink);color:var(--band);border-color:var(--band-ink)}
-.refresh{flex:none;display:inline-flex;align-items:center;gap:8px;min-width:44px;height:44px;border-radius:22px;border:1px solid var(--brass);background:transparent;color:var(--band-ink);padding:0 16px 0 12px;cursor:pointer;font:600 14px var(--body)}
+.refresh{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:44px;height:44px;border-radius:22px;border:1px solid var(--brass);background:transparent;color:var(--band-ink);padding:0 12px 0 10px;cursor:pointer;font:600 14px var(--body)}
 .refresh .ri{display:block;flex:none}
 @media(max-width:420px){.refresh .rw{display:none}}
 .seg{display:grid;grid-template-columns:1fr 1fr;margin-top:10px;background:rgba(239,228,200,.1);border:1px solid rgba(184,149,90,.45);border-radius:10px;padding:3px}
@@ -158,6 +163,7 @@ footer .byline{display:flex;align-items:center;gap:8px;margin-top:10px;padding-t
     <h1 id="op">Golden Gate Ferry</h1>
     <button id="refresh" class="refresh" title="Refresh now"><svg class="ri" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg><span class="rt"><span class="rw">Updated </span><span id="updated" class="num">…</span></span></button>
   </div>
+  <div class="ops" id="ops" role="group" aria-label="Ferry company"></div>
   <nav class="routes" id="routes" aria-label="Route"></nav>
   <div class="seg" id="dirs" role="group" aria-label="Direction"></div>
 </header>
@@ -300,6 +306,7 @@ const ROUTE_ORDER = [/^Larkspur/i, /^Sausalito/i, /^Tiburon/i, /^Angel Island/i]
 const opRank = (r) => Math.max(0, [...new Set((state.schedule?.routes || []).map((x) => x.operator))].indexOf(r.operator));
 const routeRank = (r) => { const i = ROUTE_ORDER.findIndex((re) => re.test(routeName(r))); return opRank(r) * 10 + (i < 0 ? 9 : i); };
 const opName = (r) => r?.operatorName || "Golden Gate Ferry";
+const opShort = (r) => opName(r).replace(/^San Francisco Bay Ferry$/i, "SF Bay Ferry").replace(/^Golden Gate Ferry$/i, "Golden Gate");
 // Live boats working the selected route: their current or next run is one of its trips.
 function routeBoats() {
   const r = currentRoute();
@@ -323,8 +330,15 @@ const sortedRoutes = (rs) => rs.slice().sort((a, b) => routeRank(a) - routeRank(
 function renderHeader() {
   const rs = state.schedule?.routes || [];
   const route = currentRoute();
-  $("routes").innerHTML = sortedRoutes(rs).map((r, i, a) => `${i && a[i - 1].operator !== r.operator ? `<span class="rsep" aria-hidden="true"></span>` : ""}<button type="button" data-route="${esc(r.id)}" aria-pressed="${r === route}">${esc(routeName(r))}</button>`).join("");
-  $("op").textContent = $("aop").textContent = opName(route);
+  // One company's routes at a time, under a Golden Gate / SF Bay Ferry switch (one row of every
+  // route was too many buttons for a phone).
+  const ops = [...new Set(sortedRoutes(rs).map((r) => r.operator))];
+  $("ops").innerHTML = ops.map((o) => { const r0 = rs.find((r) => r.operator === o); return `<button type="button" data-op="${esc(o)}" aria-pressed="${o === route?.operator}">${esc(opShort(r0))}</button>`; }).join("");
+  $("ops").hidden = ops.length < 2;
+  $("op").textContent = opName(route);
+  $("routes").innerHTML = sortedRoutes(rs).filter((r) => !route || r.operator === route.operator).map((r) => `<button type="button" data-route="${esc(r.id)}" aria-pressed="${r === route}">${esc(routeName(r))}</button>`).join("");
+  $("aop").textContent = opName(route);
+  if (route) store.set(`route_${route.operator}`, route.id); // switching back to a company opens its last route
   if (route && state.shownRoute !== route.id) { state.shownRoute = route.id; $("routes").querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }); }
   // Each way of a terminal pair side by side (a route can link more than two terminals).
   const all = route?.directions || [], pairOf = (d) => [d.from, d.to].sort().join("|");
@@ -875,6 +889,13 @@ function render() {
 }
 
 // ---------- events + polling ----------
+$("ops").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-op]"); if (!b || b.getAttribute("aria-pressed") === "true") return;
+  const rs = sortedRoutes((state.schedule?.routes || []).filter((r) => r.operator === b.dataset.op));
+  const r = rs.find((x) => x.id === store.get(`route_${b.dataset.op}`)) || rs[0];
+  if (!r) return;
+  state.route = r.id; store.set("route", r.id); state.dir = null; state.day = null; render();
+});
 $("routes").addEventListener("click", (e) => { const b = e.target.closest("button[data-route]"); if (!b) return; state.route = b.dataset.route; store.set("route", state.route); state.dir = null; state.day = null; render(); });
 $("dirs").addEventListener("click", (e) => { const b = e.target.closest("button[data-from]"); if (!b) return; state.dir = b.dataset.from; store.set("dir", state.dir); render(); });
 $("refresh").addEventListener("click", () => { retryN = 0; load(undefined, { fresh: true }); });
