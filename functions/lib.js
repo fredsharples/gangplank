@@ -1322,7 +1322,10 @@ function trackVessels(g, schedule, vessels, now = new Date(), memory = new Map()
     // 7:15, isn't for the 7:15 on the day MENDOCINO is out on that block; it's for the 6:30.)
     const others = (t) => !!t.block && [...memory].some(([mmsi, b]) => b === t.block && mmsi !== v.mmsi);
     const free = soon.filter((t) => !others(t));
-    const usually = (list) => list.find((t) => usualBoat(usual, sailingKey(t)) === v.mmsi);
+    // The sailing it usually runs stands for its block: the boat starts with that block's first
+    // sailing still to leave (GOLDEN GATE at Larkspur at 5:20, usually on the 7:15, was put on the
+    // 7:15 and the 5:45 of the same block left with no boat).
+    const usually = (list) => { const t = list.find((x) => usualBoat(usual, sailingKey(x)) === v.mmsi); return t && t.block ? list.find((x) => x.block === t.block) : t; };
     const n = options.find((t) => known && t.block === known) || usually(free) || free[0] || usually(soon) || soon[0] || fit[0];
     if (!n) continue;
     taken.add(n.tripId);

@@ -299,6 +299,11 @@ assert.deepEqual(Object.keys(st.fixes).sort(), ["111", "333", "444"]);
   // (MARIN off the SF Ferry Building at 9:20 was taken for the 9:25 from Larkspur).
   const [idle] = L.trackVessels(g2, s2, [fix({ mmsi: "5", name: "MARIN", lat: 37.801, sog: 3.2, cog: 180, time: a4.toISOString() })], a4, new Map(), new Map(r4));
   assert.notEqual(idle.trip?.tripId, "t2", "can't be near the end of a sailing that hasn't left");
+  // Docked at S at 7:50 with history saying it usually runs t3 (9:20): t3 is on block B, whose first
+  // sailing still to leave from S is t1 (8:00), so it's t1's boat (GOLDEN GATE at Larkspur, 22 Dec).
+  const dawn = new Date("2026-11-30T15:50:00Z");
+  const [dz] = L.trackVessels(g2, s2, [fix({ mmsi: "9", name: "GOLDEN GATE", lat: 37.80, sog: 0, time: dawn.toISOString() })], dawn, new Map(), new Map(), new Set(), new Map([["San Francisco>Sausalito@560", { 9: 3 }]]));
+  assert.equal(dz.next?.tripId, "t1", "its usual block's first sailing, not the later one it usually runs");
   // Same boat heading away from N: not coming in to start t2.
   assert.equal(L.trackVessels(g2, s2, [fix({ mmsi: "3", lat: 37.88, sog: 12, cog: 180, time: a4.toISOString() })], a4, new Map(), new Map(r4))[0].approaching, undefined);
 }
