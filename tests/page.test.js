@@ -141,7 +141,7 @@ test("Angel Island is a route after Tiburon, with a note about the separate Tibu
   const { p, ctx } = await open(b, "angel island");
   const buttons = await p.$$eval("#routes button", (bs) => bs.map((x) => x.textContent.trim()));
   assert.deepEqual(buttons.slice(0, 4), ["Larkspur", "Sausalito", "Tiburon", "Angel Island"]);
-  assert.match((await dirs(p)).join(" | "), /San Francisco → Angel Island/);
+  assert.match((await dirs(p)).join(" | "), /SF → Angel Island/);
   assert.match(await p.textContent("#routenote"), /Angel Island–Tiburon Ferry/);
   await p.click('#routes [data-route="LSSF"]');
   await tick(p, 300);
@@ -286,15 +286,17 @@ test("a boat assumed to have left (quiet since at the dock) isn't shown 'under w
   await ctx.close();
 });
 
-test("route buttons are grouped by ferry company: one company's routes at a time, under full-width tabs", async (b) => {
+test("route buttons are grouped by ferry company: one company's routes at a time, under company tabs on the top row", async (b) => {
   const { p, ctx } = await open(b, "tiburon");
   const btns = (sel) => p.$$eval(sel, (bs) => bs.map((x) => x.textContent.trim()));
   assert.deepEqual(await btns("#ops button"), ["Golden Gate", "SF Bay Ferry"]);
   assert.deepEqual(await btns("#ops [aria-pressed=true]"), ["Golden Gate"]);
-  // On their own row, clear of the refresh button.
-  const box = (sel) => p.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
-  const ops = await box("#ops"), refresh = await box("#refresh");
-  assert.ok(ops.top >= refresh.bottom, "tabs below the refresh button, not beside it");
+  // Beside the refresh button on the top row, clear of it, and big enough to tap.
+  const box = (sel) => p.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height }; });
+  const tabs = await p.$$eval("#ops button", (bs) => bs.map((e) => { const r = e.getBoundingClientRect(); return { right: r.right, height: r.height }; }));
+  const refresh = await box("#refresh");
+  assert.ok(tabs.every((t) => t.right <= refresh.left), "tabs clear of the refresh button");
+  assert.ok(tabs.every((t) => t.height >= 44), "tabs at least 44px tall");
   const gg = await btns("#routes button");
   assert.ok(gg.includes("Tiburon") && !gg.some((x) => /Oakland|Vallejo|Richmond/.test(x)), `Golden Gate's routes only: ${gg}`);
   await p.click('#ops [data-op="SB"]');
