@@ -364,7 +364,7 @@ const handlers = {
     if (withSb && parts?.sb) {
       try {
         const live = await handlers.live();
-        const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes, live.idle || []);
+        const boats = L.siriVessels(live.predictions, parts.sb.sched, parts.sb.g, new Date(), sbFixes, live.idle || [], OPERATOR2.value());
         vessels.push(...boats);
         also = live.feed || "511";
         await noteSbLog(parts.sb.sched.serviceDate, boats).catch((err) => console.error("vessels: SF Bay Ferry runs", err));

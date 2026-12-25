@@ -883,6 +883,10 @@ assert.equal(typeof fn.api, "function");
   ] };
   const { predictions, idle } = L.swiftlyPredictions(vp, tu, gs);
   assert.deepEqual(idle.map((b) => [b.name, b.lat, b.time]), [["Peralta", 37.77, "2026-12-15T14:18:43.000Z"]]);
+  // A day with no sailings in its timetable (Christmas): its tied-up boats still carry its operator,
+  // or the board lists them among Golden Gate's.
+  const [xmas] = L.siriVessels([], { serviceDate: "20261225", routes: [] }, gs, new Date("2026-12-15T14:20:00Z"), [], idle, "SB");
+  assert.deepEqual([xmas.name, xmas.operator], ["PERALTA", "SB"]);
   const on = predictions.filter((p) => p.tripId === "t1");
   assert.equal(on.length, 1);
   assert.deepEqual([on[0].vehicle, on[0].stopName, on[0].lat, on[0].sog, on[0].cog, on[0].atStop, on[0].expectedArr, on[0].feed],

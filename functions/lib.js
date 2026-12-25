@@ -1451,7 +1451,10 @@ function swiftlyPredictions(positions, updates, g, feed = "Swiftly") {
 
 // idle: the operator's boats on no sailing ([{ name, lat, lon, time, sog, cog }], swiftlyPredictions),
 // shown where they last reported.
-function siriVessels(predictions, schedule, g, now = new Date(), fixes = [], idle = []) {
+// operator: the operator's id, for days its timetable has no routes (Christmas): its boats then
+// came out with no operator, and the board listed them among Golden Gate's.
+function siriVessels(predictions, schedule, g, now = new Date(), fixes = [], idle = [], operator = null) {
+  const op = operator || schedule.routes[0]?.operator || null;
   const { minutes } = pacificNow(now);
   const whole = new Map();
   for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
@@ -1490,7 +1493,7 @@ function siriVessels(predictions, schedule, g, now = new Date(), fixes = [], idl
     const dock = terminals.find(([n]) => n === t.stops[c0.k]);
     const atStop = c0.atStop && (!dock || Math.hypot(dock[1][0] - xy[0], dock[1][1] - xy[1]) < AT_STOP_KM);
     const feed = c0.feed || "511"; // who says which boat is on which sailing
-    const v = { mmsi: `${schedule.routes[0]?.operator || "511"}-${name}`, name: name.toUpperCase(), operator: schedule.routes[0]?.operator || null, source: fix ? fix.source || "AIS" : feed, via: feed,
+    const v = { mmsi: `${op || "511"}-${name}`, name: name.toUpperCase(), operator: op, source: fix ? fix.source || "AIS" : feed, via: feed,
       lat: at.lat, lon: at.lon, sog: fix ? fix.sog ?? null : c0.sog ?? null, cog: fix ? fix.cog ?? null : c0.cog ?? null, heading: fix?.heading ?? null, time, ageSec, stale: ageSec > LIVE_MAX_AGE_MIN * 60,
       nearest: { terminal, km: Math.round(km * 100) / 100 }, state: atStop ? "docked" : "underway", trip: null, next: null };
     const m = t.dep >= 1440 && minutes < 240 ? minutes + 1440 : minutes;
@@ -1516,7 +1519,6 @@ function siriVessels(predictions, schedule, g, now = new Date(), fixes = [], idl
     }
     out.push(v);
   }
-  const op = schedule.routes[0]?.operator || null;
   for (const b of idle) {
     if (!b.name || boats.has(b.name) || b.lat == null || b.lon == null) continue;
     const xy = toXY(b.lat, b.lon), time = b.time || now.toISOString();
