@@ -348,6 +348,24 @@ test("no Golden Gate sailing shows early, and nothing runs off a phone screen", 
   }
 });
 
+test("on a day with no sailings (Christmas), the company tabs and routes still work and the board says why", async (b) => {
+  const xmas = (s) => ({ ...s, serviceDate: "20261225", routes: [], tomorrow: { ...s, serviceDate: "20261226", tomorrow: undefined } });
+  const { p, ctx } = await open(b, "larkspur", { override: { schedule: xmas }, at: new Date("2026-12-25T18:00:00Z") });
+  const btns = (sel) => p.$$eval(sel, (bs) => bs.map((x) => x.textContent.trim()));
+  assert.deepEqual(await btns("#ops button"), ["Golden Gate", "SF Bay Ferry"]);
+  assert.ok((await btns("#routes button")).includes("Larkspur"));
+  assert.match(await p.textContent("#board"), /No sailings today \(Christmas Day\)\. First boat Saturday, Dec 26/);
+  await p.click('#ops [data-op="SB"]');
+  await tick(p, 300);
+  const sb = await btns("#routes button");
+  assert.ok(sb.some((x) => /Oakland|Vallejo|Richmond/.test(x)), `SF Bay Ferry's routes: ${sb}`);
+  assert.deepEqual(await btns("#ops [aria-pressed=true]"), ["SF Bay Ferry"]);
+  await p.click('#daytog [data-day="today"]');
+  await tick(p, 300);
+  assert.match(await p.textContent("#board"), /No sailings today \(Christmas Day\)/);
+  await ctx.close();
+});
+
 test("a schedule from yesterday is fetched again at once (the board kept showing yesterday's sailings)", async (b) => {
   const log = [];
   let n = 0;

@@ -202,6 +202,17 @@ const state = { saved: {}, schedule: null, live: [], alerts: [], marine: null, v
 
 // ---------- time helpers ----------
 // Today's date in Pacific time, YYYYMMDD like the schedule's serviceDate.
+// The holidays both companies take off (their holiday calendars): named on the board when a day
+// has no sailings, so riders know why. Thanksgiving is the fourth Thursday of November.
+const holidayName = (ymd) => {
+  const m = ymd?.slice(4, 6), d = +ymd?.slice(6, 8);
+  if (m === "12" && d === 25) return "Christmas Day";
+  if (m === "01" && d === 1) return "New Year's Day";
+  if (m === "11" && d >= 22 && d <= 28 && new Date(Date.UTC(+ymd.slice(0, 4), 10, d)).getUTCDay() === 4) return "Thanksgiving";
+  return null;
+};
+// "No sailings today (Christmas Day)." when today has none at all.
+const noSailingsToday = () => { const h = holidayName(state.schedule?.serviceDate); return `No sailings today${h ? ` (${h})` : ""}. `; };
 const todayYmd = () => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map((x) => [x.type, x.value])); return `${p.year}${p.month}${p.day}`; };
 const scheduleStale = () => !!state.schedule?.serviceDate && state.schedule.serviceDate !== todayYmd();
 const nowMin = () => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value])); return +p.hour * 60 + +p.minute; };
@@ -278,7 +289,7 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"],
   await Promise.all(parts.map(async (p) => {
     let v;
     try { v = await api(p, fresh); } catch { failed.push(p); return; }
-    if (p === "schedule") { state.schedule = v; if (v.serviceDate && v.serviceDate !== todayYmd()) failed.push(p); } // a copy cached from yesterday: fetch again
+    if (p === "schedule") { state.schedule = withTomorrowRoutes(v); if (v.serviceDate && v.serviceDate !== todayYmd()) failed.push(p); } // a copy cached from yesterday: fetch again
     if (p === "live") state.live = v.predictions || [];
     if (p === "alerts") state.alerts = v.alerts || [], state.alertsAt = v.cachedAt, state.gateNotices = v.gateNotices || [], state.buses = v.buses || {}, state.changes = v.changes || {};
     if (p === "marine") state.marine = v, state.marineAt = v.cachedAt;
@@ -296,6 +307,14 @@ async function load(parts = ["schedule", "live", "alerts", "marine", "vessels"],
 }
 
 // ---------- render ----------
+// A route with no sailings today (Christmas: neither company runs) still gets its buttons, from
+// tomorrow's timetable, so the rider can pick it and see tomorrow's sailings. Without this the
+// header lost its company tabs and route buttons, and the board offered nothing to tap.
+function withTomorrowRoutes(sc) {
+  const have = new Set((sc?.routes || []).map((r) => r.id));
+  const add = (sc?.tomorrow?.routes || []).filter((r) => !have.has(r.id)).map((r) => ({ ...r, directions: r.directions.map((d) => ({ ...d, trips: [] })) }));
+  return add.length ? { ...sc, routes: [...(sc.routes || []), ...add] } : sc;
+}
 function currentRoute() {
   const rs = state.schedule?.routes || [];
   const want = String(state.route || "").toLowerCase();
@@ -552,7 +571,7 @@ function renderBoard() {
   const todayDone = !upcoming.some((r) => !r.off) && !onWater.length;
   const showTomorrow = state.day === "tomorrow" || (state.day !== "today" && todayDone);
   state.showingTomorrow = showTomorrow;
-  $("daytog").innerHTML = `<button type="button" data-day="today" aria-pressed="${!showTomorrow}">Today${todayDone ? " · done" : ""}</button><button type="button" data-day="tomorrow" aria-pressed="${showTomorrow}">Tomorrow</button>`;
+  $("daytog").innerHTML = `<button type="button" data-day="today" aria-pressed="${!showTomorrow}">Today${!dir.trips.length ? ` · ${holidayName(state.schedule?.serviceDate) ? "holiday" : "none"}` : todayDone ? " · done" : ""}</button><button type="button" data-day="tomorrow" aria-pressed="${showTomorrow}">Tomorrow</button>`;
   const inTxt = (r) => { const u = r.eff - n; return r.underway ? "Under way" : r.gone ? "Departed" : u < 0 && !r.p ? "Due" : u <= 0 ? "Now" : u < 60 ? `in ${u} min` : `in ${Math.floor(u / 60)} h ${u % 60} m`; };
   const estMark = (p, html) => p?.est ? `<span class="est" title="Estimated from the boat's live position">${html}</span>` : html;
   // Question 2: when will it actually go?
@@ -627,7 +646,7 @@ function renderBoard() {
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";
   $("board").innerHTML = liveHtml + (first ? `<li class="nextrow" data-trip="${esc(first.t.tripId)}" data-gate="${esc(first.t.gate || "")}" data-arrgate="${esc(first.t.arrGate || "")}">${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
-    : `<li class="empty">No more sailings from ${esc(short(dir.from))} today.${alertForRoute ? " Check the alerts below." : ""}</li>`);
+    : `<li class="empty">${dir.trips.length ? `No more sailings from ${esc(short(dir.from))} today.` : noSailingsToday().trim()}${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
 }
 
@@ -642,7 +661,7 @@ function renderTomorrow(route, todayDone, earlierHtml) {
   $("svc").textContent = `${day} · ${d ? d.trips.length : 0} trips`;
   $("earlier").innerHTML = todayDone ? earlierHtml : "";
   if (!d || !d.trips.length) {
-    $("board").innerHTML = `<li class="empty">${todayDone ? "No more sailings today. " : ""}No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
+    $("board").innerHTML = `<li class="empty">${todayDone ? (today?.trips.length ? "No more sailings today. " : noSailingsToday()) : ""}No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
     return;
   }
   const bus = (t) => busFor(t, tm.serviceDate), chg = (t) => chgFor(t, tm.serviceDate);
@@ -651,7 +670,7 @@ function renderTomorrow(route, todayDone, earlierHtml) {
   const f = d.trips.find((t) => !cancelled(t, tm.serviceDate)) || d.trips[0], rest = d.trips.filter((t) => t !== f);
   const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
   const card = `<div class="nextcard">
-      <div class="lbl">${todayDone ? "No more sailings today. " : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
+      <div class="lbl">${todayDone ? (today?.trips.length ? "No more sailings today. " : noSailingsToday()) : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
       <dl>
         <dt>Scheduled</dt><dd class="big num">${fmtMin(depOf(f))}<small>${ampm(depOf(f))}</small>${f.gate && !bus(f) ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}${chg(f) ? `<span class="sub">${chgLine(chg(f))}</span>` : ""}</dd>
         <dt>Arrives</dt><dd>${bus(f) ? (bus(f).maxMin ? `by ${tm12(busDep(f, bus(f)) + bus(f).maxMin)}` : "Not given") : tm12(arrOf(f))}<span class="sub">at ${where(f)}${!bus(f) && arrGate(f)?.was ? `, ${gateHtml(arrGate(f))}` : ""}</span></dd>
