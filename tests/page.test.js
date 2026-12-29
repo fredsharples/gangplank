@@ -385,6 +385,32 @@ test("a day with every sailing cancelled (29 Dec storm) says so in one card, tod
   await ctx.close();
 });
 
+test("a day with many sailings by bus or cancelled (Larkspur, 29 Dec) gets a 'Ferry service disrupted' card above the next departure", async (b) => {
+  const sched = fixture("schedule");
+  const dirs = sched.routes.find((r) => r.id === "LSSF").directions;
+  const key = (t) => `${t.tripId}|${t.dep}|${t.stops.at(-1)}`;
+  const buses = {}, changes = {};
+  for (const d of dirs) d.trips.forEach((t, i) => {
+    const base = { from: d.from, to: t.stops.at(-1), sched: t.dep, url: "https://content.govdelivery.com/x" };
+    if (i % 3 === 0) buses[key(t)] = { ...base, dep: t.dep, pickup: null, maxMin: 55 };
+    else if (i % 5 === 1) changes[key(t)] = { ...base, mode: "cancelled", dep: t.dep };
+  });
+  const alerts = (a) => ({ ...a, buses: { ...(a.buses || {}), [sched.serviceDate]: buses }, changes: { ...(a.changes || {}), [sched.serviceDate]: changes } });
+  const { p, ctx } = await open(b, "larkspur", { override: { alerts } });
+  await tick(p, 500);
+  const text = await p.textContent("#board");
+  assert.match(text, /Ferry service disrupted/);
+  assert.match(text, /Golden Gate has replaced \d+ with buses and cancelled \d+/);
+  assert.match(text, /Next (boat|departure)/, "the next departure still shows");
+  await ctx.close();
+  // One changed sailing isn't a disruption card.
+  const one = Object.fromEntries(Object.entries(changes).slice(0, 1));
+  const { p: p2, ctx: c2 } = await open(b, "larkspur", { override: { alerts: (a) => ({ ...a, changes: { ...(a.changes || {}), [sched.serviceDate]: one } }) } });
+  await tick(p2, 500);
+  assert.doesNotMatch(await p2.textContent("#board"), /Ferry service disrupted/);
+  await c2.close();
+});
+
 test("a schedule from yesterday is fetched again at once (the board kept showing yesterday's sailings)", async (b) => {
   const log = [];
   let n = 0;

@@ -524,6 +524,20 @@ function offDayCard(trips, ymd, from, to, when, after = "") {
       <p class="offday">All sailings cancelled</p>
       <p class="offwhy">Golden Gate has cancelled every sailing from ${esc(short(from))} ${esc(when)} · ${alertLink(c)}${after}</p></div>`;
 }
+// Many of a day's sailings changed but not all cancelled (29 Dec storm: Larkspur ran half its
+// sailings by bus and cancelled others): a card says how many, above the next departure. Shown when
+// at least a quarter of the day's sailings (and two or more) are buses or cancelled.
+function disruptCard(trips, ymd, from, to, when) {
+  const buses = trips.filter((t) => busFor(t, ymd)), offs = trips.filter((t) => cancelled(t, ymd));
+  const n = buses.length + offs.length;
+  if (n < 2 || n * 4 < trips.length || offs.length === trips.length) return "";
+  const src = busFor(buses[0], ymd) || chgFor(offs[0], ymd) || {};
+  const what = [buses.length ? `replaced ${buses.length} with buses` : "", offs.length ? `cancelled ${offs.length}` : ""].filter(Boolean).join(" and ");
+  return `<div class="nextcard off">
+      <div class="lbl">${esc(short(from))} to ${esc(short(to))}, ${esc(when)}</div>
+      <p class="offday">Ferry service disrupted</p>
+      <p class="offwhy">Of ${trips.length} sailings from ${esc(short(from))} ${esc(when)}, Golden Gate has ${what} · ${alertLink(src)}</p></div>`;
+}
 const busBadge = `<span class="busb">Bus</span>`;
 function busLine(b) {
   const bits = [b.sched != null && b.dep !== b.sched ? `leaves ${tm12(b.dep)} (the ferry's time was ${tm12(b.sched)})` : "", b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
@@ -669,7 +683,8 @@ function renderBoard() {
         <dt>Vessel</dt><dd>${vessel(first, true)}</dd>
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";
-  $("board").innerHTML = liveHtml + (first ? `<li class="nextrow" data-trip="${esc(first.t.tripId)}" data-gate="${esc(first.t.gate || "")}" data-arrgate="${esc(first.t.arrGate || "")}">${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
+  const disrupt = disruptCard(dir.trips, undefined, dir.from, dir.trips[0].stops.at(-1), "today");
+  $("board").innerHTML = (disrupt ? `<li>${disrupt}</li>` : "") + liveHtml + (first ? `<li class="nextrow" data-trip="${esc(first.t.tripId)}" data-gate="${esc(first.t.gate || "")}" data-arrgate="${esc(first.t.arrGate || "")}">${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
     : `<li class="empty">${dir.trips.length ? `No more sailings from ${esc(short(dir.from))} today.` : noSailingsToday().trim()}${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
 }
@@ -712,7 +727,8 @@ function renderTomorrow(route, todayDone, earlierHtml) {
     $("board").innerHTML = (pre ? `<li class="empty">${pre.trim()}</li>` : "") + `<li class="tmrw">${offDayCard(d.trips, tm.serviceDate, d.from, d.trips[0].stops.at(-1), day.split(",")[0])}</li>` + `<li><h3 class="later">${esc(day.split(",")[0])}</h3></li>` + d.trips.map(row).join("");
     return;
   }
-  $("board").innerHTML = `<li class="tmrw" data-trip="${esc(f.tripId)}" data-gate="${esc(f.gate || "")}" data-arrgate="${esc(f.arrGate || "")}">${card}</li>` + (rest.length ? `<li><h3 class="later">${rest.some((t) => t.dep < f.dep) ? "Other" : "Later"} ${esc(day.split(",")[0])}</h3></li>` + rest.map(row).join("") : "");
+  const disrupt = disruptCard(d.trips, tm.serviceDate, d.from, d.trips[0].stops.at(-1), day.split(",")[0]);
+  $("board").innerHTML = (disrupt ? `<li>${disrupt}</li>` : "") + `<li class="tmrw" data-trip="${esc(f.tripId)}" data-gate="${esc(f.gate || "")}" data-arrgate="${esc(f.arrGate || "")}">${card}</li>` + (rest.length ? `<li><h3 class="later">${rest.some((t) => t.dep < f.dep) ? "Other" : "Later"} ${esc(day.split(",")[0])}</h3></li>` + rest.map(row).join("") : "");
 }
 
 function renderChips() {
