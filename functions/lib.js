@@ -808,6 +808,41 @@ function pageRiderAlerts(html, terminals = [], url = null) {
   }
   return out;
 }
+// Whole routes Golden Gate has cancelled for a day, from its alert headlines and text:
+// "12/29 GGFERRY ANGEL ISLAND, TIB, SAUS SERVICE CANCELLED", "All Angel Island, Tiburon and Sausalito
+// service is cancelled." (the 29 December storm; the board kept showing those ferries). Read
+// narrowly, since a route wrongly shown as cancelled is worse than none: the sentence must say
+// "service ... cancelled", name nothing but terminals (abbreviations like TIB, SAUS count), and
+// carry no times or "some"/"trips" ("The Larkspur route will be replaced by bus and have some
+// cancelled trips" cancels nothing). San Francisco is never cancelled whole.
+// -> [{ month, day, cancelAll: [terminal names], sailings: [], pickups: [], maxMin: null, url }]
+function routeCancellations(alerts, terminals = []) {
+  const out = [];
+  const names = terminals.filter((n) => !/^san francisco/i.test(n));
+  const match = (tok) => {
+    const t = tok.toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+    if (!t) return "";
+    return names.find((n) => n.toLowerCase() === t || (t.length >= 3 && n.toLowerCase().startsWith(t))) || null;
+  };
+  for (const a of alerts || []) {
+    const text = `${a.header || ""}. ${a.description || ""}`;
+    const dm = text.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+    if (!dm) continue;
+    for (const sentence of text.split(/[.!;\n]+/)) {
+      if (!/\bservice\b/i.test(sentence) || !/\bcancell?ed\b/i.test(sentence)) continue;
+      if (/\b(some|trips?|sailings?|departures?|after|before|until|through|between|delayed|may|bus)\b|\d{1,2}:\d{2}|\d\s*[ap]\.?m\b/i.test(sentence)) continue;
+      const lead = sentence.slice(0, sentence.search(/\bservice\b/i))
+        .replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, " ")
+        .replace(/\b(all|ggferry|golden gate|ferry|ferries|the|routes?)\b/gi, " ");
+      const toks = lead.split(/,|&|\band\b/i).map((x) => x.trim()).filter(Boolean);
+      const hit = toks.map(match);
+      if (!toks.length || hit.some((h) => h === null)) continue; // a word we can't place: leave it
+      const cancelAll = [...new Set(hit.filter(Boolean))];
+      if (cancelAll.length) out.push({ month: +dm[1], day: +dm[2], cancelAll, sailings: [], pickups: [], maxMin: null, url: a.url || null });
+    }
+  }
+  return out;
+}
 // What the bulletins for a built schedule's day say about its sailings.
 // -> { buses: key -> { from, to, dep, sched, pickup, maxMin, url }, changes: key -> { mode, ... } }
 // key: sailingRowKey, one row of the board (a loop trip is several rows with one trip id).
@@ -825,6 +860,15 @@ function bulletinChanges(schedule, bulletins) {
   const norm = (n) => terminalName(n).toLowerCase();
   for (const b of bulletins) {
     if (b.month !== month || b.day !== day) continue;
+    // A whole route cancelled (routeCancellations): every sailing calling at one of its terminals.
+    if (b.cancelAll?.length) {
+      const hit = new Set(b.cancelAll.map(norm));
+      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
+        const k = sailingRowKey(t);
+        if (!buses[k] && [d.from, ...t.stops].some((n) => hit.has(norm(n)))) changes[k] = { from: d.from, to: t.stops.at(-1), sched: t.dep, url: b.url || null, mode: "cancelled", dep: t.dep };
+      }
+      continue;
+    }
     const dirs = new Map();
     for (const s of b.sailings) { const k = `${norm(s.from)}|${norm(s.to)}`; if (!dirs.has(k)) dirs.set(k, []); dirs.get(k).push(s); }
     for (const [k, listed] of dirs) {
@@ -1558,5 +1602,5 @@ module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, busReplacements, bulletinChanges, sailingRowKey,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, routeCancellations, busReplacements, bulletinChanges, sailingRowKey,
 };

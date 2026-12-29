@@ -427,6 +427,8 @@ async function busSailings() {
           if (b && b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null)) out.push({ ...b, url });
         } catch (err) { console.error("bulletin", url, err); }
       }
+      // Whole routes cancelled for a day, from the page's alert headlines.
+      out.push(...L.routeCancellations(L.parseGgFerryAlerts(page.html, routeTerminals(sched)), names));
       return { bulletins: out };
     });
     const days = [sched, sched.tomorrow].map((s) => [s.serviceDate, L.bulletinChanges(s, bulletins)]);

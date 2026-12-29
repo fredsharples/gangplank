@@ -750,6 +750,27 @@ assert.equal(typeof fn.api, "function");
   assert.deepEqual(Object.entries(ch.changes).map(([k, x]) => [k, x.mode, x.dep, x.arr ?? null]).sort(),
     [["loop|1055|Larkspur", "cancelled", 1055, null], ["r|480|Larkspur", "ferry", 495, 550], ["s|710|Larkspur", "ferry", 710, 765]], "the 7:15 is unchanged and not listed");
   assert.deepEqual(L.busReplacements(sched("20261205"), [b]), {}, "other days untouched");
+  // Whole routes cancelled (29 Dec storm): the board kept showing Sausalito and Tiburon ferries.
+  const T = ["San Francisco", "Larkspur", "Sausalito", "Tiburon", "Angel Island"];
+  const storm = L.routeCancellations([
+    { header: "12/29 GGFERRY ANGEL ISLAND, TIB, SAUS SERVICE CANCELLED", description: "DETAILS", url: "u1" },
+    { header: "Golden Gate Ferry Service Disruptions Due to Weather, 12/29", description: "Golden Gate Ferry reports that due to weather on Tuesday, December 29 there will be service disruptions. All Angel Island, Tiburon and Sausalito service is cancelled. The Larkspur route will be replaced by bus and have some cancelled trips." },
+    { header: "UPDATE: Weather-related service disruptions may occur on Tues 12/29 from 12:00 PM onward", description: "expect heavy rain" },
+    { header: "12/29 RIDER ALERT LARKSPUR SERVICE DISRUPTIONS DUE TO WEATHER", description: "DETAILS HERE" },
+    { header: "12/17 ALL GGFERRY TRIPS FROM SF OUT OF GATE B UNTIL FURTHER NOTICE", description: "THANK YOU!" },
+    { header: "12/30 Sausalito 5:35 PM service cancelled", description: "" },
+    { header: "12/30 Sausalito and Oracle Park service cancelled", description: "" },
+  ], T);
+  assert.deepEqual(storm.map((x) => [x.month, x.day, x.cancelAll.sort().join("+")]),
+    [[12, 29, "Angel Island+Sausalito+Tiburon"], [12, 29, "Angel Island+Sausalito+Tiburon"]], "only whole routes named outright; not Larkspur's partial, a single time, or an unknown name");
+  const sd = { serviceDate: "20261229", routes: [
+    { directions: [{ from: "San Francisco", trips: [t2("s1", 460, 490, "San Francisco", "Sausalito"), t2("s2", 1155, 1200, "San Francisco", "Sausalito", "Tiburon")] }, { from: "Sausalito", trips: [t2("s3", 495, 525, "Sausalito", "San Francisco")] }] },
+    { directions: [{ from: "San Francisco", trips: [t2("l1", 390, 425, "San Francisco", "Larkspur")] }, { from: "Larkspur", trips: [t2("l2", 345, 380, "Larkspur", "San Francisco")] }] },
+    { directions: [{ from: "San Francisco", trips: [t2("a1", 615, 700, "San Francisco", "Angel Island", "Tiburon")] }] }] };
+  const sc = L.bulletinChanges(sd, [{ ...b, month: 12, day: 29, sailings: [{ from: "Larkspur", to: "San Francisco", dep: 345, mode: "bus" }] }, storm[0]]);
+  assert.deepEqual(Object.keys(sc.changes).sort(), ["a1|615|Tiburon", "s1|460|Sausalito", "s2|1155|Tiburon", "s3|495|San Francisco"], "every sailing calling at a cancelled terminal; Larkspur's left alone");
+  assert.ok(Object.values(sc.changes).every((x) => x.mode === "cancelled"));
+  assert.deepEqual(Object.keys(L.bulletinChanges({ ...sd, serviceDate: "20261230" }, storm).changes), [], "only on its day");
 }
 
 // ---- a second operator (San Francisco Bay Ferry): long stop names, loops, boats reported via 511 ----
