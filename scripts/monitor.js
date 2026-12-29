@@ -127,7 +127,7 @@ async function main() {
     const boat = onBoat.get(r.trip);
     if (!r.gone && boat && !r.text.includes(boat)) add("warn", `${where} ${at(r)}: ${boat} is assigned but the row doesn't name it: "${r.text.slice(0, 90)}"`);
     if (boat && /no live data/.test(r.text)) add("error", `${where} ${at(r)}: says "no live data" though ${boat} is assigned`);
-    const bus = /Golden Gate bus/.test(r.text); // a bus doesn't use a ferry gate
+    const bus = /Golden Gate bus|Cancelled by Golden Gate/.test(r.text); // a bus doesn't use a ferry gate, nor a cancelled sailing
     if (!bus && !r.gone && !r.live && r.gate && closed.has(r.gate) && !new RegExp(`\\(not ${r.gate}\\)|timetable says ${r.gate}|alert says`).test(r.text)) add("error", `${where} ${at(r)}: from closed Gate ${r.gate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
     // Into a closed gate: today's rows and Tomorrow's (Tomorrow's once left out "at Gate B (not C)").
     if (!bus && !r.gone && r.arrgate && closed.has(r.arrgate) && !new RegExp(`\\(not ${r.arrgate}\\)|timetable says ${r.arrgate}`).test(r.text)) add("error", `${where} ${at(r)}: into closed Gate ${r.arrgate} but the row doesn't show the change: "${r.text.slice(0, 90)}"`);
