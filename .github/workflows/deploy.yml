@@ -30,7 +30,7 @@ jobs:
       - name: public/index.html is built from index.src.html
         run: |
           node scripts/build-html.js
-          git diff --exit-code public/index.html || { echo "::error::Run node scripts/build-html.js and commit public/index.html"; exit 1; }
+          git diff --exit-code public/index.html public/version.json || { echo "::error::Run node scripts/build-html.js and commit public/index.html and public/version.json"; exit 1; }
       # The board in a real browser, against saved API data (tests/fixtures): bugs riders found stay fixed.
       - name: Page tests
         run: |

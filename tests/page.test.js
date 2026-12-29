@@ -411,6 +411,30 @@ test("a day with many sailings by bus or cancelled (Larkspur, 29 Dec) gets a 'Fe
   await c2.close();
 });
 
+test("a newer deploy: the board reloads when the rider comes back to it, and offers the update while open", async (b) => {
+  const { p, ctx } = await open(b, "larkspur");
+  const mine = await p.$eval('meta[name="gp-version"]', (m) => m.content);
+  assert.match(mine, /^[0-9a-f]{12}$/, "the build stamps a version");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "public", "version.json"), "utf8")).v, mine, "version.json matches the page");
+  let served = mine;
+  await p.route("**/version.json", (r) => r.fulfill({ json: { v: served } }));
+  const back = () => p.evaluate(() => { Object.defineProperty(document, "hidden", { value: false, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+  // Same version: nothing happens.
+  let navs = 0;
+  p.on("framenavigated", (f) => { if (f === p.mainFrame()) navs++; });
+  await back(); await tick(p, 1000);
+  assert.equal(navs, 0, "no reload when nothing new is deployed");
+  // Open on screen when a deploy lands: the note, not a reload.
+  served = "aaaaaaaaaaaa";
+  await p.clock.runFor(10 * 60000); await tick(p, 1000);
+  assert.equal(navs, 0, "doesn't reload under the rider's thumb");
+  assert.ok(await p.isVisible("#update"), "offers the update");
+  // Coming back to the board: it reloads itself, once.
+  await back(); await tick(p, 1500);
+  assert.equal(navs, 1, "reloads on coming back");
+  await ctx.close();
+});
+
 test("a schedule from yesterday is fetched again at once (the board kept showing yesterday's sailings)", async (b) => {
   const log = [];
   let n = 0;
