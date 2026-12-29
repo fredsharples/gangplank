@@ -366,6 +366,25 @@ test("on a day with no sailings (Christmas), the company tabs and routes still w
   await ctx.close();
 });
 
+test("a day with every sailing cancelled (29 Dec storm) says so in one card, today and tomorrow", async (b) => {
+  const sched = fixture("schedule");
+  const offAll = (sc) => Object.fromEntries(sc.routes.filter((r) => r.id === "SSSF").flatMap((r) => r.directions.flatMap((d) => d.trips.map((t) =>
+    [`${t.tripId}|${t.dep}|${t.stops.at(-1)}`, { from: d.from, to: t.stops.at(-1), sched: t.dep, url: "https://content.govdelivery.com/x", mode: "cancelled", dep: t.dep }]))));
+  const alerts = (a) => ({ ...a, changes: { ...(a.changes || {}), [sched.serviceDate]: offAll(sched), [sched.tomorrow.serviceDate]: offAll(sched.tomorrow) } });
+  const { p, ctx } = await open(b, "sausalito", { override: { alerts } });
+  await tick(p, 500);
+  const board = () => p.textContent("#board");
+  assert.match(await board(), /All sailings cancelled/);
+  assert.match(await board(), /Golden Gate has cancelled every sailing from (Sausalito|San Francisco) today/);
+  assert.doesNotMatch(await board(), /Next boat|First boat/, "no card for a sailing that won't run");
+  assert.match(await p.textContent("#daytog"), /Today · cancelled/);
+  await p.click('#daytog [data-day="tomorrow"]');
+  await tick(p, 300);
+  assert.match(await board(), /All sailings cancelled/);
+  assert.doesNotMatch(await board(), /First boat/);
+  await ctx.close();
+});
+
 test("a schedule from yesterday is fetched again at once (the board kept showing yesterday's sailings)", async (b) => {
   const log = [];
   let n = 0;
