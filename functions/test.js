@@ -771,6 +771,47 @@ assert.equal(typeof fn.api, "function");
   assert.deepEqual(Object.keys(sc.changes).sort(), ["a1|615|Tiburon", "s1|460|Sausalito", "s2|1155|Tiburon", "s3|495|San Francisco"], "every sailing calling at a cancelled terminal; Larkspur's left alone");
   assert.ok(Object.values(sc.changes).every((x) => x.mode === "cancelled"));
   assert.deepEqual(Object.keys(L.bulletinChanges({ ...sd, serviceDate: "20261230" }, storm).changes), [], "only on its day");
+  // 30 Dec, the storm's second day: the notices named "12/29 & 12/30", Sausalito etc. cancelled
+  // "through noon", and Larkspur's bulletin listed bare bus times under "ferry service is cancelled
+  // tomorrow until 12:35pm". The board showed Wednesday's ferries as normal.
+  const wedB = L.htmlLines(`<p>Rider Alert Wednesday, 12/30, GGFerry Service Cancellations Due to Weather</p>
+    <p>Golden Gate Bridge District sent this bulletin at 12/29/2026 04:24 PM PST</p>
+    <p>Wednesday, 12/30 ALL Golden Gate Ferry Angel Island, Tiburon &amp; Sausalito service CANCELED through noon due to weather.</p>
+    <p>See bus schedules at goldengate.org for alternative travel.</p>`).join("\n");
+  const wed = L.routeCancellations([
+    { header: "", description: wedB, url: "u2", src: "bulletin" },
+    { header: "12/29 & 12/30 GGFERRY ANGEL ISLAND, TIB, SAUS SERVICE CANCELED", description: "DETAILS", url: "u3" },
+    { header: "Golden Gate Ferry Service Disruptions Due to Weather, 12/29 - 12/30", description: "All Angel Island, Tiburon and Sausalito service is cancelled for Tuesday, December 29 and through noon on Wednesday, December 30." },
+  ], T);
+  assert.deepEqual(wed.map((x) => [x.month, x.day, x.until]), [[12, 30, 720], [12, 29, null], [12, 29, null]], "Tuesday all day; the bulletin's 'through noon' wins for 12/30; not the 2026 in 'sent ... 12/29/2026'; no all-day headline for that day");
+  const wd = { ...sd, serviceDate: "20261230" };
+  assert.deepEqual(Object.keys(L.bulletinChanges(wd, wed).changes).sort(), ["a1|615|Tiburon", "s1|460|Sausalito", "s3|495|San Francisco"], "morning sailings off, the 7:15 PM runs");
+  const both = L.routeCancellations([{ header: "12/29 & 12/30 GGFERRY ANGEL ISLAND, TIB, SAUS SERVICE CANCELED", description: "DETAILS" }], T);
+  assert.deepEqual(both.map((x) => [x.day, x.until]), [[29, null], [30, null]], "a headline naming two days covers both");
+  const lark = L.parseBusBulletin(`<p>Rider Alert Wednesday 12/30 GGFerry Larkspur Service Disruptions Due to Weather</p>
+    <p>Golden Gate Bridge District sent this bulletin at 12/29/2026 04:37 PM PST</p>
+    <p>Rider Alert, Wednesday, 12/30, Golden Gate Ferry service is cancelled tomorrow until 12:35pm due to weather. Please see morning bus schedule below for travel between San Francisco and Larkspur.</p>
+    <p>Bus trips can take up to 55 minutes and can accommodate up to three bikes.</p>
+    <p><strong>Larkspur - San Francisco</strong><br>5:45 AM<br>6:30 AM<br>7:30 AM<br>7:50 AM<br>8:10 AM<br>9:15 AM<br>10:10 AM<br>11:50 AM<br>Back to regular ferry service</p>
+    <p><strong>San Francisco - Larkspur</strong><br>6:45 AM<br>7:30 AM<br>9:25 AM<br>10:10 AM<br>11:50 AM<br>12:35 PM<br>Back to regular ferry service</p>
+    <p>Bus pickup location in San Francisco is at Embarcadero &amp; Washington</p>`, ["San Francisco", "Larkspur"]);
+  // Tuesday's updated bulletin: bold mid-line, minutes-earlier, and a PM that meant AM.
+  const tue = L.parseBusBulletin(`<p>UPDATE: Rider Alert Tuesday 12/29 GGFerry Larkspur Service Disruptions</p>
+    <p><strong>Larkspur - San Francisco</strong><br>7:15 AM delayed <strong>departure to 7:30 AM</strong> via bus<br>7:55 AM departs 5 minutes earlier at 7:50 AM via bus<br>4:35 PM departs 20 minutes earlier via bus</p>
+    <p><strong>San Francisco - Larkspur</strong><br>6:30 AM delayed departure to 6:45 PM via bus</p>`, ["San Francisco", "Larkspur"]);
+  assert.deepEqual(tue.sailings.map((x) => [x.dep, x.mode, x.leaves]), [[435, "bus", 450], [475, "bus", 470], [995, "bus", 975], [390, "bus", 405]]);
+  assert.equal(lark.ferryOffUntil, 755);
+  assert.equal(lark.sailings.filter((x) => x.mode === "bus").length, 14, "bare times under the notice are buses");
+  assert.deepEqual(lark.pickups, [{ terminal: "San Francisco", at: "Embarcadero & Washington" }]);
+  const tl = (tripId, dep, from, to) => ({ tripId, dep, arr: dep + 35, stops: [from, to] });
+  const lsDay = { serviceDate: "20261230", routes: [{ directions: [
+    { from: "Larkspur", trips: [345, 390, 435, 475, 520, 565, 610, 710, 780].map((m) => tl(`L${m}`, m, "Larkspur", "San Francisco")) },
+    { from: "San Francisco", trips: [390, 435, 480, 520, 565, 610, 710, 755, 825].map((m) => tl(`S${m}`, m, "San Francisco", "Larkspur")) }] }] };
+  const lc = L.bulletinChanges(lsDay, [lark]);
+  assert.deepEqual(Object.values(lc.buses).filter((x) => x.from === "Larkspur").map((x) => [x.sched, x.dep]),
+    [[345, 345], [390, 390], [610, 610], [710, 710], [435, 450], [475, 470], [520, 490], [565, 555]], "every morning ferry from Larkspur stands for a bus (the 8:10 bus for the 8:40)");
+  assert.deepEqual(Object.entries(lc.changes).map(([k, x]) => [k, x.mode]), [["S480|480|Larkspur", "cancelled"], ["S520|520|Larkspur", "cancelled"]], "SF's 8:00 and 8:40 have no bus: cancelled");
+  assert.ok(!lc.buses["L780|780|San Francisco"] && !lc.changes["L780|780|San Francisco"] && !lc.changes["S825|825|Larkspur"], "afternoon ferries run");
 }
 
 // ---- a second operator (San Francisco Bay Ferry): long stop names, loops, boats reported via 511 ----

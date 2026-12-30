@@ -752,16 +752,29 @@ function bulletinLinks(html) {
 }
 // -> { month, day, sailings: [{ from, to, dep, mode }], pickups: [{ terminal, at }], maxMin } or null.
 // terminals: known terminal names, to read "Bus pickup location in San Francisco Embarcadero & Washington".
+// Inline tags don't end a line: GG bolds words mid-line ("7:15 AM delayed <strong>departure to 7:30
+// AM</strong> via bus", "Sausalito service <strong>CANCELED</strong> through noon").
+const inlineFree = (html) => String(html || "").replace(/<\/?(span|strong|b|em|i|u|font|a)\b[^>]*>/gi, "");
 function parseBusBulletin(html, terminals = []) {
-  const lines = htmlLines(html);
+  const lines = htmlLines(inlineFree(html));
   const dateLine = lines.find((l) => /rider alert/i.test(l) && !/sent this bulletin/i.test(l) && /\b\d{1,2}\/\d{1,2}\b/.test(l));
   const dm = dateLine && dateLine.match(/\b(\d{1,2})\/(\d{1,2})\b/);
   if (!dm) return null; // no date, no way to know which day it means: ignore it
   const sailings = [];
   let route = null;
+  // "Golden Gate Ferry service is cancelled tomorrow until 12:35pm ... see morning bus schedule below"
+  // (30 Dec): the times listed after it are buses, with no "via bus", and every ferry before that
+  // time is off. -> ferryOffUntil (minutes).
+  const offM = lines.join(" ").match(/ferry service is cancell?ed[^.]*?\buntil\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m/i);
+  const ferryOffUntil = offM ? (+offM[1] % 12 + (/p/i.test(offM[3]) ? 12 : 0)) * 60 + +(offM[2] || 0) : null;
   for (const l of lines) {
+    if (/^back to regular ferry service/i.test(l)) { route = null; continue; }
     const head = l.match(/^([A-Za-z][A-Za-z .']*?)\s+[-\u2013\u2014]\s+([A-Za-z][A-Za-z .']*?)$/);
     if (head) { route = { from: head[1].trim(), to: head[2].trim() }; continue; }
+    if (ferryOffUntil != null && route) {
+      const bare = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?$/i);
+      if (bare) { sailings.push({ ...route, dep: (+bare[1] % 12 + (bare[3].toUpperCase() === "P" ? 12 : 0)) * 60 + +bare[2], mode: "bus" }); continue; }
+    }
     // "5:45 AM via bus", "6:30 AM ferry", "5:15 PM CANCELLED", "12:10 PM added ferry service",
     // "8:00 AM ferry, departing 8:15, arriving at 9:10 AM".
     const t = l.match(/^(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?\s+(.+)$/i);
@@ -779,7 +792,13 @@ function parseBusBulletin(html, terminals = []) {
     const mv = rest.match(/(?:delayed(?:\s+departure)?\s+to|depart(?:ing|s|ure)?(?:\s+(?:earlier|later))?(?:\s+(?:at|to))?)\s+(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?\s*m?\b/i);
     const moved = mv && (mv[2] != null || mv[3]) ? mv : null;
     const at = moved && (+moved[1] % 12) * 60 + +(moved[2] || 0);
-    const leaves = !moved ? null : moved[3] ? at + (/p/i.test(moved[3]) ? 720 : 0) : [at, at + 720].sort((a, b) => Math.abs(a - dep) - Math.abs(b - dep))[0];
+    // A stated AM/PM that puts it more than 6 hours off is a typo ("6:30 AM delayed departure to 6:45
+    // PM via bus", 29 Dec): the nearer reading.
+    const near12 = [at, at + 720].sort((a, b) => Math.abs(a - dep) - Math.abs(b - dep))[0];
+    const stated = moved && moved[3] ? at + (/p/i.test(moved[3]) ? 720 : 0) : null;
+    // "departs 5 minutes earlier", "departs 20 minutes earlier via bus": relative to the listed time.
+    const rel = rest.match(/depart\w*\s+(\d{1,3})\s+min(?:ute)?s?\s+(earlier|later)/i);
+    const leaves = moved ? (stated != null && Math.abs(stated - dep) <= 360 ? stated : near12) : rel ? dep + (/earlier/i.test(rel[2]) ? -1 : 1) * +rel[1] : null;
     const arr = later(/arriv(?:ing|es)?\s+(?:in\s+[A-Za-z .]+?\s+)?(?:at\s+)?(\d{1,2}):(\d{2})/i);
     sailings.push({ ...route, dep, mode, ...(leaves != null ? { leaves } : {}), ...(arr != null ? { arr } : {}) });
   }
@@ -788,10 +807,10 @@ function parseBusBulletin(html, terminals = []) {
     const p = l.match(/bus pick-?up(?: location)?\s+(?:in|at)\s+(.+)$/i);
     if (!p) continue;
     const term = terminals.find((n) => p[1].toLowerCase().startsWith(n.toLowerCase()));
-    pickups.push(term ? { terminal: term, at: p[1].slice(term.length).replace(/^[\s:,-]+/, "") } : { terminal: null, at: p[1] });
+    pickups.push(term ? { terminal: term, at: p[1].slice(term.length).replace(/^[\s:,-]+/, "").replace(/^(is\s+)?at\s+/i, "") } : { terminal: null, at: p[1] });
   }
   const mm = lines.join(" ").match(/up to (\d+) minutes/i);
-  return { month: +dm[1], day: +dm[2], sailings, pickups, maxMin: mm ? +mm[1] : null };
+  return { month: +dm[1], day: +dm[2], sailings, pickups, maxMin: mm ? +mm[1] : null, ...(ferryOffUntil != null ? { ferryOffUntil } : {}) };
 }
 // Rider alerts written out on goldengate.org's Service Alerts page itself, not only in a linked
 // bulletin (Monday 12/21's Tiburon bus list was on the page alone). An alert can cover several days
@@ -825,23 +844,40 @@ function routeCancellations(alerts, terminals = []) {
     return names.find((n) => n.toLowerCase() === t || (t.length >= 3 && n.toLowerCase().startsWith(t))) || null;
   };
   for (const a of alerts || []) {
-    const text = `${a.header || ""}. ${a.description || ""}`;
-    const dm = text.match(/\b(\d{1,2})\/(\d{1,2})\b/);
-    if (!dm) continue;
+    // Not the bulletin's "sent this bulletin at 12/29/2026 04:24 PM" (a full date is never the service day).
+    const text = `${a.header || ""}. ${a.description || ""}`.split("\n").filter((l) => !/sent this bulletin/i.test(l)).join("\n");
+    // Every day it names: "12/29 & 12/30 ... SERVICE CANCELED" is both days.
+    const dates = [...new Map([...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\b(?!\/\d)/g)].map((m) => [`${+m[1]}/${+m[2]}`, [+m[1], +m[2]]])).values()];
+    if (!dates.length) continue;
     for (const sentence of text.split(/[.!;\n]+/)) {
       if (!/\bservice\b/i.test(sentence) || !/\bcancell?ed\b/i.test(sentence)) continue;
-      if (/\b(some|trips?|sailings?|departures?|after|before|until|through|between|delayed|may|bus)\b|\d{1,2}:\d{2}|\d\s*[ap]\.?m\b/i.test(sentence)) continue;
-      const lead = sentence.slice(0, sentence.search(/\bservice\b/i))
+      // "through noon", "until 12:35pm": cancelled up to then (30 Dec: Sausalito "CANCELED through noon").
+      const cut = sentence.match(/\b(?:through|until|till)\s+(noon|(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b)/i);
+      const until = !cut ? null : /noon/i.test(cut[1]) ? 720 : (+cut[2] % 12 + (/p/i.test(cut[4]) ? 12 : 0)) * 60 + +(cut[3] || 0);
+      const rest = cut ? sentence.replace(cut[0], " ") : sentence;
+      if (/\b(some|trips?|sailings?|departures?|after|before|until|through|between|delayed|may|bus)\b|\d{1,2}:\d{2}|\d\s*[ap]\.?m\b/i.test(rest)) continue;
+      const lead = rest.slice(0, rest.search(/\bservice\b/i))
         .replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, " ")
-        .replace(/\b(all|ggferry|golden gate|ferry|ferries|the|routes?)\b/gi, " ");
+        .replace(/\b(all|ggferry|golden gate|ferry|ferries|the|routes?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|rider alert)\b/gi, " ");
       const toks = lead.split(/,|&|\band\b/i).map((x) => x.trim()).filter(Boolean);
       const hit = toks.map(match);
       if (!toks.length || hit.some((h) => h === null)) continue; // a word we can't place: leave it
       const cancelAll = [...new Set(hit.filter(Boolean))];
-      if (cancelAll.length) out.push({ month: +dm[1], day: +dm[2], cancelAll, sailings: [], pickups: [], maxMin: null, url: a.url || null });
+      if (!cancelAll.length) continue;
+      // A time limit belongs to the last day the sentence names ("cancelled for Tuesday, December 29 and
+      // through noon on Wednesday, December 30" is all Tuesday and Wednesday morning); the header's
+      // dates otherwise.
+      for (const [month, day] of dates) {
+        const last = dates.length > 1 && month === dates.at(-1)[0] && day === dates.at(-1)[1];
+        out.push({ month, day, cancelAll, until: until != null && (dates.length === 1 || last) ? until : null, src: a.src || "page", sailings: [], pickups: [], maxMin: null, url: a.url || null });
+      }
     }
   }
-  return out;
+  // A bulletin's own words beat a headline's for the same day: the page's "12/29 & 12/30 ... SERVICE
+  // CANCELED" has no "through noon", its 12/30 bulletin does.
+  const byDay = (x) => `${x.month}/${x.day}`;
+  const bulletinDays = new Set(out.filter((x) => x.src === "bulletin").map(byDay));
+  return out.filter((x) => x.src === "bulletin" || !bulletinDays.has(byDay(x)));
 }
 // What the bulletins for a built schedule's day say about its sailings.
 // -> { buses: key -> { from, to, dep, sched, pickup, maxMin, url }, changes: key -> { mode, ... } }
@@ -865,6 +901,7 @@ function bulletinChanges(schedule, bulletins) {
       const hit = new Set(b.cancelAll.map(norm));
       for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
         const k = sailingRowKey(t);
+        if (b.until != null && t.dep >= b.until) continue; // "through noon": the afternoon runs
         if (!buses[k] && [d.from, ...t.stops].some((n) => hit.has(norm(n)))) changes[k] = { from: d.from, to: t.stops.at(-1), sched: t.dep, url: b.url || null, mode: "cancelled", dep: t.dep };
       }
       continue;
@@ -881,10 +918,15 @@ function bulletinChanges(schedule, bulletins) {
         if (hit) { free.delete(hit); pairs.push([s, hit]); }
         return !hit;
       });
+      // A bulletin replacing the morning's ferries with its own bus timetable (30 Dec) pairs a bus with
+      // a ferry further away (the 8:10 bus for the 8:40 ferry).
+      const window = b.ferryOffUntil != null ? 35 : BULLETIN_SHIFT_MIN;
       for (const s of rest) {
-        const near = [...free].map((x) => [Math.abs(x.t.dep - s.dep), x]).filter(([gap]) => gap <= BULLETIN_SHIFT_MIN).sort((a, b) => a[0] - b[0])[0];
+        const near = [...free].filter((x) => b.ferryOffUntil == null || x.t.dep <= b.ferryOffUntil).map((x) => [Math.abs(x.t.dep - s.dep), x]).filter(([gap]) => gap <= window).sort((a, b) => a[0] - b[0])[0];
         if (near) { free.delete(near[1]); pairs.push([s, near[1]]); }
       }
+      // ...and every ferry before its time that no bus stands for is cancelled.
+      if (b.ferryOffUntil != null) for (const x of free) if (x.t.dep < b.ferryOffUntil) pairs.push([{ mode: "cancelled", dep: x.t.dep }, x]);
       for (const [s, { t, from }] of pairs) {
         const base = { from, to: t.stops.at(-1), sched: t.dep, url: b.url || null };
         if (s.mode === "bus") {
@@ -1602,5 +1644,5 @@ module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, routeCancellations, busReplacements, bulletinChanges, sailingRowKey,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, inlineFree, routeCancellations, busReplacements, bulletinChanges, sailingRowKey,
 };

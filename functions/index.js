@@ -421,14 +421,17 @@ async function busSailings() {
     const { bulletins } = await cached(key, GG_PAGE_MAX_AGE_MIN * 60, async () => {
       // The page's own rider alerts first, so a bulletin for the same day (with bus pickup spots) wins.
       const out = L.pageRiderAlerts(page.html, names, GG_ALERTS_PAGE).filter((b) => b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null));
+      const texts = [];
       for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
         try {
-          const b = L.parseBusBulletin(await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text(), names);
+          const html = await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text();
+          const b = L.parseBusBulletin(html, names);
           if (b && b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null)) out.push({ ...b, url });
+          texts.push({ header: "", description: L.htmlLines(L.inlineFree(html)).join("\n"), url, src: "bulletin" });
         } catch (err) { console.error("bulletin", url, err); }
       }
-      // Whole routes cancelled for a day, from the page's alert headlines.
-      out.push(...L.routeCancellations(L.parseGgFerryAlerts(page.html, routeTerminals(sched)), names));
+      // Whole routes cancelled for a day: from the bulletins' own words, else the page's headlines.
+      out.push(...L.routeCancellations([...texts, ...L.parseGgFerryAlerts(page.html, routeTerminals(sched))], names));
       return { bulletins: out };
     });
     const days = [sched, sched.tomorrow].map((s) => [s.serviceDate, L.bulletinChanges(s, bulletins)]);
