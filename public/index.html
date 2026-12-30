@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="gp-version" content="d63ce5b11189">
+<meta name="gp-version" content="d793bb3d786b">
 <meta name="theme-color" content="#2b3a40">
 <!-- Link previews (Facebook, iMessage, Slack...): image from scripts/build-icons.js. Absolute URLs. -->
 <meta name="description" content="Live Bay ferry departures, boats, delays and gates for Golden Gate Ferry and SF Bay Ferry.">
@@ -544,7 +544,7 @@ function disruptCard(trips, ymd, from, to, when) {
 }
 const busBadge = `<span class="busb">Bus</span>`;
 function busLine(b) {
-  const bits = [b.sched != null && b.dep !== b.sched ? `leaves ${tm12(b.dep)} (the ferry's time was ${tm12(b.sched)})` : "", b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
+  const bits = [b.approx ? "bus times may differ; check the rider alert" : "", b.sched != null && b.dep !== b.sched ? `leaves ${tm12(b.dep)} (the ferry's time was ${tm12(b.sched)})` : "", b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
   return bits.join(" · ");
 }
 function predictionFor(trip, dir) {

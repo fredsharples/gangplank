@@ -795,6 +795,14 @@ assert.equal(typeof fn.api, "function");
     <p><strong>Larkspur - San Francisco</strong><br>5:45 AM<br>6:30 AM<br>7:30 AM<br>7:50 AM<br>8:10 AM<br>9:15 AM<br>10:10 AM<br>11:50 AM<br>Back to regular ferry service</p>
     <p><strong>San Francisco - Larkspur</strong><br>6:45 AM<br>7:30 AM<br>9:25 AM<br>10:10 AM<br>11:50 AM<br>12:35 PM<br>Back to regular ferry service</p>
     <p>Bus pickup location in San Francisco is at Embarcadero &amp; Washington</p>`, ["San Francisco", "Larkspur"]);
+  // A bulletin the page drops is still read for its day; one still on the page comes last (wins);
+  // after BULLETIN_KEEP_H it's forgotten.
+  const h = 3600000, t0 = Date.UTC(2026, 11, 30, 0);
+  const r1 = L.rememberBulletins({}, ["A", "B"], t0);
+  const r2 = L.rememberBulletins(r1.remembered, ["B", "C"], t0 + 8 * h);
+  assert.deepEqual(r2.urls, ["A", "B", "C"], "A dropped from the page but remembered, read first");
+  assert.equal(r2.remembered.B, t0, "first seen kept");
+  assert.deepEqual(L.rememberBulletins(r2.remembered, ["C"], t0 + 40 * h).urls, ["C"], "forgotten after 36 hours");
   // Tuesday's updated bulletin: bold mid-line, minutes-earlier, and a PM that meant AM.
   const tue = L.parseBusBulletin(`<p>UPDATE: Rider Alert Tuesday 12/29 GGFerry Larkspur Service Disruptions</p>
     <p><strong>Larkspur - San Francisco</strong><br>7:15 AM delayed <strong>departure to 7:30 AM</strong> via bus<br>7:55 AM departs 5 minutes earlier at 7:50 AM via bus<br>4:35 PM departs 20 minutes earlier via bus</p>
@@ -812,6 +820,17 @@ assert.equal(typeof fn.api, "function");
     [[345, 345], [390, 390], [610, 610], [710, 710], [435, 450], [475, 470], [520, 490], [565, 555]], "every morning ferry from Larkspur stands for a bus (the 8:10 bus for the 8:40)");
   assert.deepEqual(Object.entries(lc.changes).map(([k, x]) => [k, x.mode]), [["S480|480|Larkspur", "cancelled"], ["S520|520|Larkspur", "cancelled"]], "SF's 8:00 and 8:40 have no bus: cancelled");
   assert.ok(!lc.buses["L780|780|San Francisco"] && !lc.changes["L780|780|San Francisco"] && !lc.changes["S825|825|Larkspur"], "afternoon ferries run");
+  // The 511 alert's words when the bulletin is gone: Larkspur by bus until 12:35, as the ferry's times.
+  const bu = L.routeBusUntil([
+    { header: "Golden Gate Ferry Service Disruptions Due to Weather, 12/30", description: "All Angel Island, Tiburon and Sausalito service is cancelled through noon. The Larkspur route will be replaced bus until 12:35 PM." },
+    { header: "Golden Gate Ferry Service Disruptions Due to Weather, 12/29 - 12/30", description: "The Larkspur route will be replaced by bus and have some cancelled trips on Tuesday, December 29 and will be replaced bus until 12:35 PM on Wednesday, December 30." },
+  ], ["San Francisco", "Larkspur", "Sausalito"]);
+  assert.deepEqual(bu.map((x) => [x.month, x.day, x.busUntil, x.busTerminals[0]]), [[12, 30, 755, "Larkspur"], [12, 30, 755, "Larkspur"]]);
+  const bc = L.bulletinChanges(lsDay, [bu[0]]);
+  assert.equal(Object.keys(bc.buses).length, Object.values(lsDay.routes[0].directions).flatMap((d) => d.trips).filter((t) => t.dep <= 755).length, "every sailing up to 12:35 a bus");
+  assert.ok(!bc.buses["L780|780|San Francisco"], "the 1:00 PM runs");
+  const both2 = L.bulletinChanges(lsDay, [bu[0], lark]);
+  assert.equal(both2.buses["L435|435|San Francisco"].dep, 450, "the bulletin, read after, gives the bus's own time");
 }
 
 // ---- a second operator (San Francisco Bay Ferry): long stop names, loops, boats reported via 511 ----

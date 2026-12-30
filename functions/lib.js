@@ -745,6 +745,20 @@ function mergeAlerts(a511, gg) {
   return [...a511, ...gg.filter((a) => !seen.has(norm(a.header)))];
 }
 
+// Bulletin links the page has shown, kept for BULLETIN_KEEP_H after it drops them: on 30 Dec Golden
+// Gate took the Larkspur bus bulletin off the page overnight while its alert still said "replaced by
+// bus until 12:35 PM", and the board went back to showing ferries. A bulletin only applies to the
+// day it names, and one still on the page is read after the remembered ones, so it wins.
+// remembered: { url: first seen (ms) } -> { remembered, urls }
+const BULLETIN_KEEP_H = 36;
+function rememberBulletins(remembered = {}, pageLinks = [], now = Date.now()) {
+  const kept = {};
+  for (const [u, at] of Object.entries(remembered || {})) if (now - at < BULLETIN_KEEP_H * 3600000) kept[u] = at;
+  for (const u of pageLinks) kept[u] = kept[u] ?? now;
+  const onPage = new Set(pageLinks);
+  const urls = [...Object.keys(kept).filter((u) => !onPage.has(u)), ...pageLinks].slice(-12);
+  return { remembered: kept, urls };
+}
 // Rider-alert bulletin links on goldengate.org's Service Alerts page.
 function bulletinLinks(html) {
   const re = /https:\/\/content\.govdelivery\.com\/accounts\/CAGOLDEN\/bulletins\/[0-9a-z]+/gi;
@@ -879,6 +893,27 @@ function routeCancellations(alerts, terminals = []) {
   const bulletinDays = new Set(out.filter((x) => x.src === "bulletin").map(byDay));
   return out.filter((x) => x.src === "bulletin" || !bulletinDays.has(byDay(x)));
 }
+// "The Larkspur route will be replaced by bus until 12:35 PM" (Golden Gate's 511 alert, 30 Dec, after
+// the bulletin with the bus times left its page): every sailing calling there before that time is a
+// bus, times as the ferry's. A bulletin with the bus times, read after, replaces these.
+// -> [{ month, day, busUntil, busTerminals, sailings: [], pickups: [], maxMin: null, url }]
+function routeBusUntil(alerts, terminals = []) {
+  const out = [];
+  const names = terminals.filter((n) => !/^san francisco/i.test(n));
+  for (const a of alerts || []) {
+    const text = `${a.header || ""}. ${a.description || ""}`;
+    const dates = [...new Map([...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\b(?!\/\d)/g)].map((m) => [`${+m[1]}/${+m[2]}`, [+m[1], +m[2]]])).values()];
+    if (!dates.length) continue;
+    for (const m of text.matchAll(/\b([A-Za-z][A-Za-z .]*?)\s+route\s+will\s+be\s+replaced\s+(?:by\s+)?bus(?:es)?\b[^.]*?\buntil\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m/gi)) {
+      const word = m[1].replace(/^.*\b(the)\s+/i, "").trim().toLowerCase();
+      const term = names.find((n) => n.toLowerCase() === word || n.toLowerCase().startsWith(word));
+      if (!term) continue;
+      const [month, day] = dates.at(-1); // "...on Tuesday, December 29 and ... until 12:35 PM on Wednesday": the last day named
+      out.push({ month, day, busUntil: (+m[2] % 12 + (/p/i.test(m[4]) ? 12 : 0)) * 60 + +(m[3] || 0), busTerminals: [term], sailings: [], pickups: [], maxMin: null, url: a.url || null });
+    }
+  }
+  return out;
+}
 // What the bulletins for a built schedule's day say about its sailings.
 // -> { buses: key -> { from, to, dep, sched, pickup, maxMin, url }, changes: key -> { mode, ... } }
 // key: sailingRowKey, one row of the board (a loop trip is several rows with one trip id).
@@ -896,6 +931,15 @@ function bulletinChanges(schedule, bulletins) {
   const norm = (n) => terminalName(n).toLowerCase();
   for (const b of bulletins) {
     if (b.month !== month || b.day !== day) continue;
+    // A route run by bus up to a time (routeBusUntil): its sailings before then, at the ferry's times.
+    if (b.busTerminals?.length) {
+      const hit = new Set(b.busTerminals.map(norm));
+      for (const r of schedule.routes) for (const d of r.directions) for (const t of d.trips) {
+        const k = sailingRowKey(t);
+        if (t.dep <= b.busUntil && !changes[k] && [d.from, ...t.stops].some((n) => hit.has(norm(n)))) buses[k] = { from: d.from, to: t.stops.at(-1), sched: t.dep, url: b.url || null, dep: t.dep, pickup: null, maxMin: null, approx: true }; // "until 12:35 PM" includes the 12:35 (its bulletin listed a 12:35 bus)
+      }
+      continue;
+    }
     // A whole route cancelled (routeCancellations): every sailing calling at one of its terminals.
     if (b.cancelAll?.length) {
       const hit = new Set(b.cancelAll.map(norm));
@@ -1644,5 +1688,5 @@ module.exports = {
   TZ, parseJson511, pick, arr, translated, pacificNow, parseCsv, gtfsMinutes, loadGtfsZip,
   terminalName, activeServices, carriedServices, buildSchedule, parseEmptyHops, parseStopMonitoring, parseServiceAlerts, parseNwsAlerts, gateNotices, parseGateOverrides, gateStops, gateAt,
   combineSchedules, siriVessels, marineZonesFor, SB_FLEET, AIS_BOX, applyFleetAisMessage, aisFixFor,
-  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, parseBusBulletin, inlineFree, routeCancellations, busReplacements, bulletinChanges, sailingRowKey,
+  GG_FLEET, vesselClass, fitsRoute, BAY_BOX, normName, isGgVessel, inBox, parseMarineTraffic, parseAisMessage, applyAisMessage, snapshotToAisMessage, trackVessels, sailingKey, usualBoat, usualBoats, sameKindDates, logRuns, mergeLogs, sailingNear, budgetStep, noteSbRuns, RAN_KEEP_MIN, LIVE_MAX_AGE_MIN, STALE_UNDERWAY_MIN, htmlLines, parseGgFerryAlerts, mergeAlerts, bulletinLinks, rememberBulletins, parseBusBulletin, inlineFree, routeCancellations, routeBusUntil, busReplacements, bulletinChanges, sailingRowKey,
 };

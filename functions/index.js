@@ -294,10 +294,7 @@ const handlers = {
   },
 
   async alerts() {
-    const one = (name, op) => cached(name, 600, async () => {
-      const res = await get(u511("servicealerts", { agency: op, format: "json" }));
-      return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())).map((a) => ({ ...a, operator: op })) };
-    });
+    const one = alerts511;
     const op2 = OPERATOR2.value().trim();
     const [r, r2] = await Promise.all([one("alerts", OPERATOR.value()),
       op2 ? one(`alerts${op2}`, op2).catch((err) => { console.error("alerts", op2, err); return null; }) : null]);
@@ -411,6 +408,11 @@ function ggAlertsPage() {
 // Cancelled and retimed sailings from the same bulletins, by service day (set by busSailings).
 let sailingChanges = {};
 const cancelledToday = (ymd) => Object.entries(sailingChanges[ymd] || {}).filter(([, c]) => c.mode === "cancelled").map(([k]) => k.split("|")[0]);
+// An operator's 511 service alerts, cached 10 minutes (the board's alerts and busSailings share them).
+const alerts511 = (name, op) => cached(name, 600, async () => {
+  const res = await get(u511("servicealerts", { agency: op, format: "json" }));
+  return { alerts: L.parseServiceAlerts(L.parseJson511(await res.text())).map((a) => ({ ...a, operator: op })) };
+});
 async function busSailings() {
   try {
     const sched = (await schedules()).gf.sched;
@@ -422,7 +424,13 @@ async function busSailings() {
       // The page's own rider alerts first, so a bulletin for the same day (with bus pickup spots) wins.
       const out = L.pageRiderAlerts(page.html, names, GG_ALERTS_PAGE).filter((b) => b.sailings.some((s) => s.mode !== "ferry" || s.leaves != null || s.arr != null));
       const texts = [];
-      for (const url of L.bulletinLinks(page.html).slice(0, 8)) {
+      // Bulletins seen before as well as those on the page now (see rememberBulletins).
+      const memDoc = getFirestore().doc("cache/ggBulletins");
+      let mem = {};
+      try { const d = await memDoc.get(); if (d.exists) mem = d.data().urls || {}; } catch (err) { console.error("bulletins: memory read", err); }
+      const { remembered, urls } = L.rememberBulletins(mem, L.bulletinLinks(page.html));
+      await memDoc.set({ urls: remembered }).catch((err) => console.error("bulletins: memory write", err));
+      for (const url of urls) {
         try {
           const html = await (await get(url, { headers: WEB_HEADERS, timeout: 15000 })).text();
           const b = L.parseBusBulletin(html, names);
@@ -430,6 +438,11 @@ async function busSailings() {
           texts.push({ header: "", description: L.htmlLines(L.inlineFree(html)).join("\n"), url, src: "bulletin" });
         } catch (err) { console.error("bulletin", url, err); }
       }
+      // Golden Gate's 511 alerts say some of it in words ("The Larkspur route will be replaced by bus
+      // until 12:35 PM") when its bulletin is gone from the page. Read first, so a bulletin wins.
+      let gg511 = [];
+      try { gg511 = (await alerts511("alerts", OPERATOR.value())).alerts; } catch (err) { console.error("busSailings: 511 alerts", err); }
+      out.unshift(...L.routeBusUntil(gg511, names));
       // Whole routes cancelled for a day: from the bulletins' own words, else the page's headlines.
       out.push(...L.routeCancellations([...texts, ...L.parseGgFerryAlerts(page.html, routeTerminals(sched))], names));
       return { bulletins: out };
