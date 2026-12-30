@@ -976,7 +976,7 @@ function bulletinChanges(schedule, bulletins) {
         if (s.mode === "bus") {
           const pickup = b.pickups.find((p) => p.terminal && norm(p.terminal) === norm(from));
           buses[sailingRowKey(t)] = { ...base, dep: s.leaves ?? s.dep, pickup: pickup ? pickup.at : null, maxMin: b.maxMin };
-        } else if (s.mode === "cancelled") changes[sailingRowKey(t)] = { ...base, mode: "cancelled", dep: t.dep };
+        } else if (s.mode === "cancelled") { changes[sailingRowKey(t)] = { ...base, mode: "cancelled", dep: t.dep }; delete buses[sailingRowKey(t)]; } // replaces an earlier stand-in bus (routeBusUntil)
         else if (s.mode === "ferry") {
           const dep = s.leaves ?? s.dep, arr = s.arr ?? null;
           if (dep !== t.dep || (arr != null && arr !== t.arr)) changes[sailingRowKey(t)] = { ...base, mode: "ferry", dep, arr };

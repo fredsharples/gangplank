@@ -831,6 +831,7 @@ assert.equal(typeof fn.api, "function");
   assert.ok(!bc.buses["L780|780|San Francisco"], "the 1:00 PM runs");
   const both2 = L.bulletinChanges(lsDay, [bu[0], lark]);
   assert.equal(both2.buses["L435|435|San Francisco"].dep, 450, "the bulletin, read after, gives the bus's own time");
+  assert.ok(!both2.buses["S480|480|Larkspur"] && both2.changes["S480|480|Larkspur"].mode === "cancelled", "a sailing the bulletin cancels is no longer a stand-in bus too");
 }
 
 // ---- a second operator (San Francisco Bay Ferry): long stop names, loops, boats reported via 511 ----
