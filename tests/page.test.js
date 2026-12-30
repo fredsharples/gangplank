@@ -354,7 +354,8 @@ test("on a day with no sailings (Christmas), the company tabs and routes still w
   const btns = (sel) => p.$$eval(sel, (bs) => bs.map((x) => x.textContent.trim()));
   assert.deepEqual(await btns("#ops button"), ["Golden Gate", "SF Bay Ferry"]);
   assert.ok((await btns("#routes button")).includes("Larkspur"));
-  assert.match(await p.textContent("#board"), /No sailings today \(Christmas Day\)\. First boat Saturday, Dec 26/);
+  assert.match(await p.textContent("#board"), /^\s*First boat Saturday, Dec 26/, "Tomorrow shows tomorrow only");
+  assert.doesNotMatch(await p.textContent("#board"), /today/i);
   await p.click('#ops [data-op="SB"]');
   await tick(p, 300);
   const sb = await btns("#routes button");
@@ -382,8 +383,9 @@ test("a day with every sailing cancelled (29 Dec storm) says so in one card, tod
   await tick(p, 300);
   assert.match(await board(), /All sailings cancelled/);
   assert.doesNotMatch(await board(), /First boat/);
-  // Today named by its day, so "today ... Friday" doesn't read as a contradiction.
-  assert.match(await board(), /Today's \(Thursday's\) sailings are all cancelled too/);
+  // Tomorrow's view says nothing about today (it read "today's sailings are cancelled. First boat Friday").
+  assert.doesNotMatch(await board(), /today/i);
+  assert.equal(await p.textContent("#earlier"), "", "no Earlier today list under tomorrow's sailings");
   await ctx.close();
 });
 
