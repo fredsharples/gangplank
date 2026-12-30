@@ -382,6 +382,8 @@ test("a day with every sailing cancelled (29 Dec storm) says so in one card, tod
   await tick(p, 300);
   assert.match(await board(), /All sailings cancelled/);
   assert.doesNotMatch(await board(), /First boat/);
+  // Today named by its day, so "today ... Friday" doesn't read as a contradiction.
+  assert.match(await board(), /Today's \(Thursday's\) sailings are all cancelled too/);
   await ctx.close();
 });
 

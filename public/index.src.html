@@ -704,7 +704,7 @@ function renderTomorrow(route, todayDone, earlierHtml) {
   $("svc").textContent = `${day} · ${d ? d.trips.length : 0} trips`;
   $("earlier").innerHTML = todayDone ? earlierHtml : "";
   if (!d || !d.trips.length) {
-    $("board").innerHTML = `<li class="empty">${todayDone ? (!today?.trips.length ? noSailingsToday() : allCancelled(today.trips) ? "All of today's sailings are cancelled. " : "No more sailings today. ") : ""}No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
+    $("board").innerHTML = `<li class="empty">${todayDone ? (!today?.trips.length ? noSailingsToday() : allCancelled(today.trips) ? `Today's (${esc(dayName(state.schedule?.serviceDate).split(",")[0])}'s) sailings are all cancelled. ` : "No more sailings today. ") : ""}No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
     return;
   }
   const bus = (t) => busFor(t, tm.serviceDate), chg = (t) => chgFor(t, tm.serviceDate);
@@ -713,7 +713,7 @@ function renderTomorrow(route, todayDone, earlierHtml) {
   const f = d.trips.find((t) => !cancelled(t, tm.serviceDate)) || d.trips[0], rest = d.trips.filter((t) => t !== f);
   const where = (t) => `${esc(short(t.stops.at(-1)))}${t.stops.length > 2 ? ` via ${esc(t.stops.slice(1, -1).map(short).join(", "))}` : ""}${t.continues?.length ? ` (continues to ${esc(t.continues.map(short).join(", "))})` : ""}${t.bikes === false ? " · no bikes" : ""}`;
   const card = `<div class="nextcard">
-      <div class="lbl">${todayDone ? (!today?.trips.length ? noSailingsToday() : allCancelled(today.trips) ? "All of today's sailings are cancelled. " : "No more sailings today. ") : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
+      <div class="lbl">${todayDone ? (!today?.trips.length ? noSailingsToday() : allCancelled(today.trips) ? `Today's (${esc(dayName(state.schedule?.serviceDate).split(",")[0])}'s) sailings are all cancelled. ` : "No more sailings today. ") : ""}First boat ${esc(day)}, ${esc(short(d.from))} to ${esc(short(f.stops.at(-1)))}</div>
       <dl>
         <dt>Scheduled</dt><dd class="big num">${fmtMin(depOf(f))}<small>${ampm(depOf(f))}</small>${f.gate && !bus(f) ? `<span class="sub">from ${gateHtml(depGate(f), true)}</span>` : ""}${chg(f) ? `<span class="sub">${chgLine(chg(f))}</span>` : ""}</dd>
         <dt>Arrives</dt><dd>${bus(f) ? (bus(f).maxMin ? `by ${tm12(busDep(f, bus(f)) + bus(f).maxMin)}` : "Not given") : tm12(arrOf(f))}<span class="sub">at ${where(f)}${!bus(f) && arrGate(f)?.was ? `, ${gateHtml(arrGate(f))}` : ""}</span></dd>
@@ -727,7 +727,7 @@ function renderTomorrow(route, todayDone, earlierHtml) {
       <div class="mid"><div class="exp"><span class="mute">Scheduled</span></div>${gateTxt(t)}to ${where(t)}, arrives <span class="num">${fmtMin(arrOf(t))}</span>${arrGate(t)?.was ? ` at ${gateHtml(arrGate(t))}` : ""}${chg(t) ? `<span class="boat chg">${chgLine(chg(t))}</span>` : ""}</div>
       <div class="st"></div></li>`;
   if (allCancelled(d.trips, tm.serviceDate)) {
-    const pre = todayDone ? (!today?.trips.length ? noSailingsToday() : allCancelled(today.trips) ? "All of today's sailings are cancelled too. " : "No more sailings today. ") : "";
+    const pre = todayDone ? (!today?.trips.length ? noSailingsToday() : allCancelled(today.trips) ? `Today's (${esc(dayName(state.schedule?.serviceDate).split(",")[0])}'s) sailings are all cancelled too. ` : "No more sailings today. ") : "";
     $("board").innerHTML = (pre ? `<li class="empty">${pre.trim()}</li>` : "") + `<li class="tmrw">${offDayCard(d.trips, tm.serviceDate, d.from, d.trips[0].stops.at(-1), day.split(",")[0])}</li>` + `<li><h3 class="later">${esc(day.split(",")[0])}</h3></li>` + d.trips.map(row).join("");
     return;
   }
