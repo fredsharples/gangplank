@@ -72,7 +72,9 @@ async function main() {
     if (!fresh.length && now.minutes > 6 * 60 && now.minutes < 21 * 60) add("warn", "no live boats during service hours");
     // The AIS feed: Golden Gate's boats (and SF Bay Ferry's positions) come only from it. None heard
     // while Golden Gate sailings are running means the feed is down, not boats switched off.
-    const gfRunning = (sched?.routes || []).some((r) => r.operator === "GF" && r.directions.some((d) => d.trips.some((t) => t.dep - 30 <= now.minutes && now.minutes <= t.arr)));
+    // Ferries only: a sailing run by bus or cancelled (30 Dec storm: all of the morning's) needs no boat.
+    const offRow = (t) => { const k = `${t.tripId}|${t.dep}|${t.stops.at(-1)}`, d = sched?.serviceDate; return !!(alerts?.buses?.[d]?.[k] || alerts?.changes?.[d]?.[k]?.mode === "cancelled"); };
+    const gfRunning = (sched?.routes || []).some((r) => r.operator === "GF" && r.directions.some((d) => d.trips.some((t) => !offRow(t) && t.dep - 30 <= now.minutes && now.minutes <= t.arr)));
     const ggBoats = vs.filter((v) => (v.operator || "GF") === "GF");
     if (gfRunning && !ggBoats.some((v) => v.ageSec < 30 * 60)) add("error", `AIS feed silent for Golden Gate: no GG boat heard in 30 min while GG sailings are due or under way (listener last saved ${vessels.listenerUpdatedAt || "?"}). Check Open Waters AIS (status.openwaters.io) and the aisListener logs.`);
     const claimed = new Map();
