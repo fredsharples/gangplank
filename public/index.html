@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="gp-version" content="ef7c100d4a17">
+<meta name="gp-version" content="d63ce5b11189">
 <meta name="theme-color" content="#2b3a40">
 <!-- Link previews (Facebook, iMessage, Slack...): image from scripts/build-icons.js. Absolute URLs. -->
 <meta name="description" content="Live Bay ferry departures, boats, delays and gates for Golden Gate Ferry and SF Bay Ferry.">
@@ -535,7 +535,7 @@ function disruptCard(trips, ymd, from, to, when) {
   const buses = trips.filter((t) => busFor(t, ymd)), offs = trips.filter((t) => cancelled(t, ymd));
   const n = buses.length + offs.length;
   if (n < 2 || n * 4 < trips.length || offs.length === trips.length) return "";
-  const src = busFor(buses[0], ymd) || chgFor(offs[0], ymd) || {};
+  const src = (buses.length && busFor(buses[0], ymd)) || (offs.length && chgFor(offs[0], ymd)) || {}; // either list can be empty
   const what = [buses.length ? `replaced ${buses.length} with buses` : "", offs.length ? `cancelled ${offs.length}` : ""].filter(Boolean).join(" and ");
   return `<div class="nextcard off">
       <div class="lbl">${esc(short(from))} to ${esc(short(to))}, ${esc(when)}</div>
