@@ -409,7 +409,7 @@ test("a day with many sailings by bus or cancelled (Larkspur, 29 Dec) gets a 'Fe
   await ctx.close();
   // Cancellations alone, no buses (Tiburon, 30 Dec): the card, not a script error.
   const offsOnly = Object.fromEntries(dirs.flatMap((d) => d.trips.filter((t, i) => i % 2 === 0).map((t) => [key(t), { from: d.from, to: t.stops.at(-1), sched: t.dep, url: "https://x", mode: "cancelled", dep: t.dep }])));
-  const { p: p3, ctx: c3, errors } = await open(b, "larkspur", { override: { alerts: (a) => ({ ...a, buses: {}, changes: { ...(a.changes || {}), [sched.serviceDate]: offsOnly } }) } });
+  const { p: p3, ctx: c3, errors } = await open(b, "larkspur", { override: { alerts: (a) => ({ ...a, buses: { [sched.serviceDate]: { "elsewhere|0|Sausalito": { from: "San Francisco", to: "Sausalito", sched: 0, dep: 0 } } }, changes: { ...(a.changes || {}), [sched.serviceDate]: offsOnly } }) } });
   await tick(p3, 500);
   assert.deepEqual(errors, []);
   assert.match(await p3.textContent("#board"), /Golden Gate has cancelled \d+/);
