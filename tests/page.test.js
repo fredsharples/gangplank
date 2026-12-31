@@ -376,7 +376,7 @@ test("a day with every sailing cancelled (29 Dec storm) says so in one card, tod
   await tick(p, 500);
   const board = () => p.textContent("#board");
   assert.match(await board(), /All sailings cancelled/);
-  assert.match(await board(), /Golden Gate has cancelled every sailing from (Sausalito|San Francisco) today/);
+  assert.match(await board(), /Golden Gate has cancelled every (Sausalito to San Francisco|San Francisco to Sausalito) sailing today/);
   assert.doesNotMatch(await board(), /Next boat|First boat/, "no card for a sailing that won't run");
   assert.match(await p.textContent("#daytog"), /Today · cancelled/);
   await p.click('#daytog [data-day="tomorrow"]');

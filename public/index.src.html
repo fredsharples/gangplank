@@ -526,7 +526,7 @@ function offDayCard(trips, ymd, from, to, when, after = "") {
   return `<div class="nextcard off" aria-live="polite">
       <div class="lbl">${esc(short(from))} to ${esc(short(to))}, ${esc(when)}</div>
       <p class="offday">All sailings cancelled</p>
-      <p class="offwhy">Golden Gate has cancelled every sailing from ${esc(short(from))} ${esc(when)} · ${alertLink(c)}${after}</p></div>`;
+      <p class="offwhy">Golden Gate has cancelled every ${esc(short(from))} to ${esc(short(to))} sailing ${esc(when)} · ${alertLink(c)}${after}</p></div>`;
 }
 // Many of a day's sailings changed but not all cancelled (29 Dec storm: Larkspur ran half its
 // sailings by bus and cancelled others): a card says how many, above the next departure. Shown when
