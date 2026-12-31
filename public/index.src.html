@@ -704,7 +704,8 @@ function renderTomorrow(route, todayDone, earlierHtml) {
   $("svc").textContent = `${day} · ${d ? d.trips.length : 0} trips`;
   $("earlier").innerHTML = ""; // Tomorrow shows tomorrow only: nothing about today
   if (!d || !d.trips.length) {
-    $("board").innerHTML = `<li class="empty">No sailings scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}.</li>`;
+    const why = holidayName(tm?.serviceDate); // New Year's Day: say why, as today does
+    $("board").innerHTML = `<li class="empty">No sailings ${why ? `${esc(day)} (${esc(why)})` : `scheduled on this route ${esc(day)}${today ? ` from ${esc(short(today.from))}` : ""}`}.</li>`;
     return;
   }
   const bus = (t) => busFor(t, tm.serviceDate), chg = (t) => chgFor(t, tm.serviceDate);

@@ -367,6 +367,15 @@ test("on a day with no sailings (Christmas), the company tabs and routes still w
   await ctx.close();
 });
 
+test("tomorrow with no sailings on a holiday (New Year's Day) says why", async (b) => {
+  const nyd = (s) => ({ ...s, serviceDate: "20261231", tomorrow: { ...s, serviceDate: "20270101", routes: [], tomorrow: undefined } });
+  const { p, ctx } = await open(b, "larkspur", { override: { schedule: nyd }, at: new Date("2026-12-31T20:00:00Z") });
+  await p.click('#daytog [data-day="tomorrow"]');
+  await tick(p, 300);
+  assert.match(await p.textContent("#board"), /No sailings Friday, Jan 1 \(New Year's Day\)/);
+  await ctx.close();
+});
+
 test("a day with every sailing cancelled (29 Dec storm) says so in one card, today and tomorrow", async (b) => {
   const sched = fixture("schedule");
   const offAll = (sc) => Object.fromEntries(sc.routes.filter((r) => r.id === "SSSF").flatMap((r) => r.directions.flatMap((d) => d.trips.map((t) =>
