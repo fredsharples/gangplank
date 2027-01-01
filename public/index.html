@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="gp-version" content="c01c07b928a7">
+<meta name="gp-version" content="58a82df478d8">
 <meta name="theme-color" content="#2b3a40">
 <!-- Link previews (Facebook, iMessage, Slack...): image from scripts/build-icons.js. Absolute URLs. -->
 <meta name="description" content="Live Bay ferry departures, boats, delays and gates for Golden Gate Ferry and SF Bay Ferry.">
@@ -103,6 +103,7 @@ h2 small{font:italic 400 13px var(--text);color:var(--mute)}
 .dep .mid b{color:var(--ink);font-weight:600;font-size:16px}
 .update{white-space:nowrap;position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2000;padding:10px 18px;border:0;border-radius:22px;background:var(--band);color:var(--band-ink);font:600 15px var(--body);box-shadow:0 4px 16px rgba(0,0,0,.3);cursor:pointer}
 .update[hidden]{display:none}
+.feednote{margin:0 0 14px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--mute);border-radius:8px;background:var(--card);font-size:15px;line-height:1.4}
 .nextcard{margin:0 0 16px;padding:14px 16px;background:var(--card);border:1px solid var(--brass);border-left:5px solid var(--orange);border-radius:8px}
 .nextcard .lbl{font:italic 700 15px var(--head);color:var(--mute);margin-bottom:8px}
 .nextcard .offday{margin:2px 0 6px;font:700 26px/1.15 var(--head);color:var(--orange)}
@@ -542,6 +543,17 @@ function disruptCard(trips, ymd, from, to, when) {
       <p class="offday">Ferry service disrupted</p>
       <p class="offwhy">Of ${trips.length} sailings from ${esc(short(from))} ${esc(when)}, Golden Gate has ${what} · ${alertLink(src)}</p></div>`;
 }
+// Golden Gate's boats come only from AIS. When none has been heard for 30 minutes though a ferry
+// (not a bus, not cancelled) was due to leave in that time, the feed has no boats (1 Jan 2027: AISHub,
+// Open Waters' source for the Bay, stopped allowing its data to be passed on). The board then says
+// live positions are unavailable, instead of "no live data" on every row as if it might yet come.
+function ggFeedDown(route) {
+  if (route?.operator !== "GF" || !state.vessels || state.vessels.provider === "sample") return false;
+  const n = nowMin();
+  const due = (state.schedule?.routes || []).some((r) => r.operator === "GF" && r.directions.some((d) => d.trips.some((t) => t.dep <= n && t.dep >= n - 30 && !busFor(t) && !cancelled(t))));
+  if (!due) return false;
+  return !(state.vessels.vessels || []).some((v) => v.operator === "GF" && v.ageSec < 30 * 60);
+}
 const busBadge = `<span class="busb">Bus</span>`;
 function busLine(b) {
   const bits = [b.approx ? "bus times may differ; check the rider alert" : "", b.sched != null && b.dep !== b.sched ? `leaves ${tm12(b.dep)} (the ferry's time was ${tm12(b.sched)})` : "", b.pickup ? `pickup at ${esc(b.pickup)}` : "", b.maxMin ? `takes up to ${b.maxMin} min` : "", b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">rider alert</a>` : ""].filter(Boolean);
@@ -584,6 +596,7 @@ function renderBoard() {
   $("svc").textContent = route ? `today · ${dir ? dir.trips.length : 0} trips${route.carried ? ` · timetable published to ${carriedDay(route)}` : ""}` : "";
   if (!dir) { $("board").innerHTML = `<li class="empty">${state.schedule ? "No sailings scheduled today on this route." : "Loading the schedule…"}</li>`; $("earlier").innerHTML = ""; return; }
   const n = nowMin();
+  const feedDown = ggFeedDown(route);
   const alertForRoute = routeAlerts(route).some((a) => (a.informed || []).some((i) => i.route === route.id));
   const rows = dir.trips.map((t) => {
     const off = cancelled(t), bus = busFor(t);
@@ -614,8 +627,9 @@ function renderBoard() {
       // A sailing already gone: the boat seen running it, from the server's record of today's runs
       // (it was shown as "no live data; it may have left" even when MARIN was seen sailing it).
       const ran = state.vessels?.tripsRun?.[t.tripId];
-      if (r.gone) return ran ? `<span class="ontime">Sailed · ${esc(ran)}</span>` : `<span class="mute">Departed · no live data</span>`;
-      return `<span class="mute">${t.dep < nowMin() ? `Due ${fmtMin(t.dep)} ${ampm(t.dep)} · no live data; it may have left` : "Scheduled · no live data yet"}</span>`;
+      // Feed down: the note above the board says so once; rows just say what the timetable says.
+      if (r.gone) return ran ? `<span class="ontime">Sailed · ${esc(ran)}</span>` : `<span class="mute">Departed${feedDown ? "" : " · no live data"}</span>`;
+      return `<span class="mute">${t.dep < nowMin() ? `Due ${fmtMin(t.dep)} ${ampm(t.dep)}${feedDown ? "; it may have left" : " · no live data; it may have left"}` : feedDown ? "Scheduled" : "Scheduled · no live data yet"}</span>`;
     }
     if (p.underway && p.boat?.trip?.assumed) return `<span class="mute">Probably under way · due ${short(t.stops.at(-1))} ~${fmtMin(t.arr)} ${ampm(t.arr)} if on time</span>`;
     if (p.underway) return `<span class="${p.arrDelay >= 2 ? "late" : "ontime"}">${estMark(p, `Arriving ${short(t.stops.at(-1))} ~${fmtMin(t.arr + p.arrDelay)} ${ampm(t.arr + p.arrDelay)} · ${lateTxt(p.arrDelay)}`)}</span>`;
@@ -629,7 +643,7 @@ function renderBoard() {
     // No boat seen on it yet: the one that usually runs it, if there is one, as a guess.
     const usually = !b && !r.gone && state.vessels?.usual?.[r.t.tripId];
     if (!b && usually) return full ? `<span class="mute">Usually ${esc(usually)}</span><span class="sub">Not seen on it yet; confirmed once the boat reports its position</span>` : `<span class="mute">usually ${esc(usually)}</span>`;
-    if (!b) return full ? `<span class="mute">Not known yet (shows once the boat reports its position)</span>` : "";
+    if (!b) return full ? `<span class="mute">${feedDown ? "Live positions unavailable" : "Not known yet (shows once the boat reports its position)"}</span>` : "";
     if (!full) return boatLink(b);
     if (r.p.approaching) { const st = r.p.approaching; return `${boatLink(b)}<span class="sub">${esc(`on its way: ${st.km < 0.3 ? "arriving at" : `${mi(st.km)} from`} ${short(st.name)}, due ${fmtMin(st.eta)} ${ampm(st.eta)}`)}</span>`; }
     const role = r.p.underway ? "" : r.p.role === "inbound" ? "on its way in: " : r.p.role === "later" ? "on an earlier run now, " : "";
@@ -688,7 +702,8 @@ function renderBoard() {
       </dl></div>` : "";
   const liveHtml = onWater.length ? `<li><h3 class="later">Under way now</h3></li>` + onWater.map(liveRow).join("") : "";
   const disrupt = dir.trips.length ? disruptCard(dir.trips, undefined, dir.from, dir.trips[0].stops.at(-1), "today") : ""; // no sailings at all (Christmas): no trips[0]
-  $("board").innerHTML = (disrupt ? `<li>${disrupt}</li>` : "") + liveHtml + (first ? `<li class="nextrow" data-trip="${esc(first.t.tripId)}" data-gate="${esc(first.t.gate || "")}" data-arrgate="${esc(first.t.arrGate || "")}">${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
+  const feedNote = feedDown ? `<li><p class="feednote"><strong>Live boat positions unavailable.</strong> Golden Gate's boats aren't reporting their positions right now, so the times below are the timetable's.</p></li>` : "";
+  $("board").innerHTML = feedNote + (disrupt ? `<li>${disrupt}</li>` : "") + liveHtml + (first ? `<li class="nextrow" data-trip="${esc(first.t.tripId)}" data-gate="${esc(first.t.gate || "")}" data-arrgate="${esc(first.t.arrGate || "")}">${card}</li>` + (later.length ? `<li><h3 class="later">Later today</h3></li>` + later.map(row).join("") : "")
     : `<li class="empty">${dir.trips.length ? `No more sailings from ${esc(short(dir.from))} today.` : noSailingsToday().trim()}${alertForRoute ? " Check the alerts below." : ""}</li>`);
   $("earlier").innerHTML = earlierHtml;
 }

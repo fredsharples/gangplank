@@ -455,6 +455,21 @@ test("a newer deploy: the board reloads when the rider comes back to it, and off
   await ctx.close();
 });
 
+test("no Golden Gate boat heard while ferries run (AISHub gone, 1 Jan 2027): 'live positions unavailable', not 'no live data'", async (b) => {
+  const silent = (v) => ({ ...v, vessels: (v.vessels || []).filter((x) => x.operator !== "GF") });
+  const { p, ctx } = await open(b, "larkspur", { override: { vessels: silent } });
+  await tick(p, 500);
+  const text = await p.textContent("#board");
+  assert.match(text, /Live boat positions unavailable\./);
+  assert.doesNotMatch(text, /no live data/);
+  assert.equal((text.match(/positions unavailable/gi) || []).length, 2, "said once in the note and once for the next boat's vessel, not on every row");
+  await ctx.close();
+  const { p: p2, ctx: c2 } = await open(b, "larkspur");
+  await tick(p2, 500);
+  assert.doesNotMatch(await p2.textContent("#board"), /positions unavailable/i, "boats reporting: no note");
+  await c2.close();
+});
+
 test("a schedule from yesterday is fetched again at once (the board kept showing yesterday's sailings)", async (b) => {
   const log = [];
   let n = 0;
